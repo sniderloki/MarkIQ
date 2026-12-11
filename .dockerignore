@@ -1,0 +1,5 @@
+.venv
+frontend
+uploads
+markiq_dev.db
+.env

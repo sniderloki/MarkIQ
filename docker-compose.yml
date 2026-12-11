@@ -1,0 +1,12 @@
+services:
+  api:
+    build: .
+    container_name: markiq-api
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    volumes:
+      - ./uploads:/app/uploads

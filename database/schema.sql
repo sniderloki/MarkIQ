@@ -1,0 +1,3 @@
+-- MarkIQ schema is defined by database/models.py.
+-- Apply schema changes with Alembic: python -m alembic upgrade head
+-- Do not execute a separate hand-maintained SQL schema; it can drift from ORM models.

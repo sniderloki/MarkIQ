@@ -1,0 +1,205 @@
+"""Runs the four agents in order and stores every step.
+
+Research -> Strategy -> Content -> (human approval) ... later: Optimization on metrics.
+Agents are called through their existing methods; see AGENTS_GUIDE.md for what each
+must return. A step that returns the wrong shape fails with a clear message instead
+of storing fake output.
+"""
+import logging
+import traceback
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from agents.content_agent import ContentAgent
+from agents.optimization_agent import OptimizationAgent
+from agents.research_agent import ResearchAgent
+from agents.strategy_agent import StrategyAgent
+from ai_services.rag_service import RAGService
+from campaign.approval import request_approval
+from database.connection import SessionLocal
+from database.models import (AgentRun, BusinessProfile, Campaign, CampaignChannel, CampaignMetric, ContentItem,
+                             MarketingChannel, Notification, OptimizationRecommendation, Strategy)
+from ml_engine.analytics import summarize_performance
+from ml_engine.prediction import predict_response
+
+log = logging.getLogger("markiq.workflow")
+
+
+class AgentOutputError(RuntimeError):
+    pass
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _jsonable(v):
+    if isinstance(v, datetime):
+        return v.isoformat()
+    if isinstance(v, dict):
+        return {k: _jsonable(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_jsonable(x) for x in v]
+    return v
+
+
+def _run_step(db, campaign, user_id, name, fn, payload):
+    run = AgentRun(organization_id=campaign.organization_id, campaign_id=campaign.id, initiated_by_user_id=user_id,
+                   agent_name=name, status="running", input_data=_jsonable(payload), started_at=_now())
+    db.add(run)
+    db.commit()
+    try:
+        out = fn(payload)
+        if not isinstance(out, dict):
+            raise AgentOutputError(f"{name} agent must return a dict, got {type(out).__name__}.")
+        run.output_data, run.status = _jsonable(out), "completed"
+        return run, out
+    except Exception as exc:
+        run.status, run.error_message = "failed", f"{exc}"[:4000]
+        raise
+    finally:
+        run.completed_at = _now()
+        db.commit()
+
+
+def _profile_dict(p: BusinessProfile | None) -> dict:
+    if not p:
+        return {}
+    return {k: getattr(p, k) for k in ("business_name", "industry", "website", "description", "country", "location",
+                                        "target_audience", "brand_voice", "brand_guidelines", "marketing_goals")}
+
+
+def campaign_dict(c: Campaign, channels: list[str]) -> dict:
+    return {"id": c.id, "name": c.name, "objective": c.objective, "description": c.description,
+            "start_date": c.start_date, "end_date": c.end_date, "budget_amount": float(c.budget_amount) if c.budget_amount is not None else None,
+            "budget_currency": c.budget_currency, "channels": channels}
+
+
+def _notify(db, campaign, user_id, title, message, kind):
+    if user_id:
+        db.add(Notification(organization_id=campaign.organization_id, user_id=user_id, title=title, message=message, notification_type=kind))
+
+
+def run_campaign_workflow(campaign_id: int, user_id: int) -> None:
+    """Background job: Research -> Strategy -> Content, then send content for approval."""
+    db = SessionLocal()
+    try:
+        campaign = db.get(Campaign, campaign_id)
+        channel_rows = db.execute(select(MarketingChannel).join(CampaignChannel, CampaignChannel.channel_id == MarketingChannel.id)
+                                  .where(CampaignChannel.campaign_id == campaign.id)).scalars().all()
+        channel_by_code = {c.code: c for c in channel_rows}
+        profile = _profile_dict(db.scalar(select(BusinessProfile).where(BusinessProfile.organization_id == campaign.organization_id)))
+        camp = campaign_dict(campaign, list(channel_by_code))
+        campaign.status = "running"
+        db.commit()
+
+        query = (f"Campaign '{camp['name']}' (objective: {camp['objective'] or 'not set'}) for "
+                 f"{profile.get('business_name') or 'the business'} in {profile.get('industry') or 'an unspecified industry'}. "
+                 f"Audience: {profile.get('target_audience') or 'not set'}. Channels: {', '.join(camp['channels']) or 'not set'}. "
+                 f"Details: {camp['description'] or ''}")
+        _, research = _run_step(db, campaign, user_id, "research", lambda q: ResearchAgent().analyze(q["query"]), {"query": query})
+
+        s_in = {"campaign": camp, "business_profile": profile, "research": research}
+        s_run, strategy = _run_step(db, campaign, user_id, "strategy", StrategyAgent().plan, s_in)
+        version = (db.scalar(select(Strategy.version).where(Strategy.campaign_id == campaign.id).order_by(Strategy.version.desc())) or 0) + 1
+        strat = Strategy(campaign_id=campaign.id, created_by_agent_run_id=s_run.id, version=version, status="draft", strategy_data=_jsonable(strategy))
+        db.add(strat)
+        db.commit()
+
+        knowledge = RAGService(db, campaign.organization_id).search(f"{camp['name']} {camp['objective'] or ''} {camp['description'] or ''}")
+        c_in = {"campaign": camp, "business_profile": profile, "strategy": strategy, "knowledge": knowledge}
+
+        def content_fn(brief):
+            out = ContentAgent().draft(brief)
+            items = out.get("items") if isinstance(out, dict) else None
+            if not items or not isinstance(items, list):
+                raise AgentOutputError("Content agent returned no 'items' list. Implement ContentAgent.draft (see AGENTS_GUIDE.md).")
+            for i, it in enumerate(items):
+                if not isinstance(it, dict) or not str(it.get("body") or "").strip():
+                    raise AgentOutputError(f"Content item {i} needs a non-empty 'body'.")
+            return out
+
+        c_run, content = _run_step(db, campaign, user_id, "content", content_fn, c_in)
+        created = []
+        for it in content["items"]:
+            ch = channel_by_code.get(str(it.get("channel") or "").lower())
+            sched = it.get("scheduled_at")
+            try:
+                sched = datetime.fromisoformat(sched) if isinstance(sched, str) else None
+            except ValueError:
+                sched = None
+            ci = ContentItem(organization_id=campaign.organization_id, campaign_id=campaign.id, strategy_id=strat.id, agent_run_id=c_run.id,
+                             channel_id=ch.id if ch else None, title=(it.get("title") or None), content_type=it.get("content_type") or "post",
+                             body=str(it["body"]).strip(), hashtags=it.get("hashtags"), media_urls=it.get("media_urls"), scheduled_at=sched)
+            db.add(ci)
+            created.append(ci)
+        db.flush()
+        request_approval(db, campaign, created, user_id)
+        _notify(db, campaign, user_id, "Content ready for review", f"{len(created)} item(s) for '{campaign.name}' are waiting for approval.", "approval")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        log.error("Workflow failed for campaign %s: %s\n%s", campaign_id, exc, traceback.format_exc())
+        campaign = db.get(Campaign, campaign_id)
+        if campaign:
+            campaign.status = "failed"
+            _notify(db, campaign, user_id, "Campaign run failed", str(exc)[:500], "error")
+            db.commit()
+    finally:
+        db.close()
+
+
+def metric_rows(db, campaign_id: int) -> list[dict]:
+    rows = db.execute(select(CampaignMetric, MarketingChannel.code).join(CampaignChannel, CampaignChannel.id == CampaignMetric.campaign_channel_id)
+                      .join(MarketingChannel, MarketingChannel.id == CampaignChannel.channel_id)
+                      .where(CampaignChannel.campaign_id == campaign_id).order_by(CampaignMetric.metric_date)).all()
+    return [{"channel": code, "metric_date": m.metric_date.date().isoformat(), "impressions": m.impressions, "reach": m.reach, "clicks": m.clicks,
+             "engagements": m.engagements, "conversions": m.conversions, "spend": float(m.spend or 0),
+             "revenue": float(m.revenue) if m.revenue is not None else None} for m, code in rows]
+
+
+def daily_totals(rows: list[dict]) -> list[dict]:
+    by_day: dict[str, dict] = {}
+    for r in rows:
+        d = by_day.setdefault(r["metric_date"], {"metric_date": r["metric_date"], "clicks": 0, "conversions": 0, "impressions": 0})
+        for k in ("clicks", "conversions", "impressions"):
+            d[k] += r[k]
+    return [by_day[k] for k in sorted(by_day)]
+
+
+def run_optimization(campaign_id: int, user_id: int) -> None:
+    """Background job: metrics -> Optimization agent -> stored recommendations."""
+    db = SessionLocal()
+    try:
+        campaign = db.get(Campaign, campaign_id)
+        rows = metric_rows(db, campaign.id)
+        daily = daily_totals(rows)
+        channels = [r["channel"] for r in rows]
+        payload = {"campaign": campaign_dict(campaign, sorted(set(channels))), "summary": summarize_performance(rows),
+                   "forecast": {"clicks": predict_response(daily, "clicks"), "conversions": predict_response(daily, "conversions")}, "daily": daily}
+
+        def opt_fn(p):
+            out = OptimizationAgent().optimize(p)
+            recs = out.get("recommendations") if isinstance(out, dict) else None
+            if not isinstance(recs, list):
+                raise AgentOutputError("Optimization agent returned no 'recommendations' list. Implement OptimizationAgent.optimize (see AGENTS_GUIDE.md).")
+            return out
+
+        run, out = _run_step(db, campaign, user_id, "optimization", opt_fn, payload)
+        for r in out["recommendations"]:
+            if isinstance(r, dict) and r.get("title") and r.get("description"):
+                pr = str(r.get("priority") or "medium").lower()
+                db.add(OptimizationRecommendation(organization_id=campaign.organization_id, campaign_id=campaign.id, agent_run_id=run.id,
+                                                  title=str(r["title"])[:255], description=str(r["description"]), priority=pr if pr in ("low", "medium", "high") else "medium"))
+        _notify(db, campaign, user_id, "Optimization complete", f"New recommendations for '{campaign.name}'.", "optimization")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        log.error("Optimization failed for campaign %s: %s", campaign_id, exc)
+        campaign = db.get(Campaign, campaign_id)
+        if campaign:
+            _notify(db, campaign, user_id, "Optimization failed", str(exc)[:500], "error")
+            db.commit()
+    finally:
+        db.close()
