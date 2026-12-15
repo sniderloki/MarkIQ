@@ -322,9 +322,13 @@ def generate_campaign_caption(campaign_id: int, data: CaptionRequest,
     business_context = {
         "business_name": profile.business_name if profile else None,
         "industry": profile.industry if profile else None,
+        "business_type": profile.business_type if profile else None,
         "brand_voice": profile.brand_voice if profile else None,
         "description": profile.description if profile else None,
+        "products_services": profile.products_services if profile else None,
+        "unique_selling_proposition": profile.unique_selling_proposition if profile else None,
         "target_audience": profile.target_audience if profile else None,
+        "marketing_goals": profile.marketing_goals if profile else None,
     }
     prompt = f"""
 Create YouTube-ready marketing copy. Return ONLY valid JSON with keys:

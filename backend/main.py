@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 import database.models  # noqa: F401
 from backend.auth.router import router as auth_router
-from backend.routers import approvals, business, campaigns, integrations, knowledge, workspace
+from backend.routers import approvals, business, campaigns, content, integrations, knowledge, strategies, workspace
 from database.connection import get_db
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -31,8 +31,8 @@ app.add_middleware(
 
 app.mount('/uploads', StaticFiles(directory=str(UPLOAD_DIR)), name='uploads')
 
-for r in (auth_router, business.router, campaigns.router, campaigns.channels_router, approvals.router,
-          knowledge.router, integrations.router, workspace.router):
+for r in (auth_router, business.router, campaigns.router, campaigns.channels_router, strategies.router,
+          content.router, approvals.router, knowledge.router, integrations.router, workspace.router):
     app.include_router(r)
 
 

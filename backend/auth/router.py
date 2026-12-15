@@ -34,20 +34,35 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
     email = str(data.email).lower().strip()
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "An account with this email already exists.")
-    business = (data.business or "").strip()
+    business = data.business.strip()
+    goals = [g.strip() for g in (data.marketing_goals or []) if g and g.strip()]
     try:
         user = User(full_name=data.name.strip(), email=email, password_hash=hash_password(data.password))
         db.add(user)
         db.flush()
-        org = Organization(name=business or f"{data.name.strip()}'s Workspace", organization_type="business", owner_user_id=user.id, slug=f"org-{secrets.token_hex(6)}")
+        org = Organization(name=business, organization_type="business", owner_user_id=user.id, slug=f"org-{secrets.token_hex(6)}")
         db.add(org)
         db.flush()
         db.add_all([
             OrganizationMember(organization_id=org.id, user_id=user.id, role="owner", status="active"),
             Subscription(organization_id=org.id, plan_name="free", status="trial"),
+            BusinessProfile(
+                organization_id=org.id,
+                business_name=business,
+                industry=data.industry.strip(),
+                business_type=data.business_type.strip(),
+                company_size=(data.company_size or "").strip() or None,
+                website=(data.website or "").strip() or None,
+                contact_email=email,
+                country=data.country.strip(),
+                location=(data.location or "").strip() or None,
+                description=data.description.strip(),
+                products_services=(data.products_services or "").strip() or None,
+                target_audience={"description": data.target_audience.strip()},
+                brand_voice=(data.brand_voice or "").strip() or None,
+                marketing_goals=goals or None,
+            ),
         ])
-        if business:
-            db.add(BusinessProfile(organization_id=org.id, business_name=business))
         db.commit()
     except IntegrityError:
         db.rollback()
