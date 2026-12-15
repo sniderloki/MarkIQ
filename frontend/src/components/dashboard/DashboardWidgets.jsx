@@ -191,7 +191,7 @@ export function Greeting({ name }) {
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
   return <div className="dashboard-greeting"><div><h1>{greeting}{name ? <>, <em>{name}!</em></> : '!'}</h1>
     <p>Plan smarter campaigns, create high-performing content, and grow your brand with AI.</p></div>
-    <span className="greeting-wave" aria-hidden="true">✦</span></div>
+    </div>
 }
 
 export function DashboardLoading({ text }) { return <div className="dashboard-loading"><span className="spinner" />{text}</div> }

@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Youtube, CheckCircle2, Unplug, ShieldCheck, LockKeyhole } from 'lucide-react'
+import youtubeLogo from '../assets/youtube.webp'
 import PageHeader from '../components/ui/PageHeader'
 import { apiRequest } from '../services/api'
+
+const YOUTUBE_CALLBACK_KEY = 'markiq_youtube_callback_result'
 
 export default function Integrations() {
   const [status, setStatus] = useState(null)
@@ -10,19 +13,50 @@ export default function Integrations() {
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
 
-  async function load() {
+  async function load({ preserveError = false } = {}) {
+    if (!preserveError) setError('')
     try {
       const result = await apiRequest('/api/integrations/youtube/status')
       setStatus(result)
-    } catch (e) { setError(e.message) }
+    } catch (e) {
+      setError(current => preserveError && current ? current : `Could not load YouTube connection status: ${e.message}`)
+    }
     finally { setLoading(false) }
   }
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search)
+    const url = new URL(window.location.href)
+    const query = url.searchParams
+    let callback = null
     const result = query.get('youtube')
-    if (result === 'connected') setMessage('YouTube channel connected successfully.')
-    else if (result) setError(`YouTube connection result: ${result.replaceAll('_', ' ')}.`)
-    load()
+    if (result) {
+      callback = { result, reason: query.get('reason') }
+      sessionStorage.setItem(YOUTUBE_CALLBACK_KEY, JSON.stringify(callback))
+    } else {
+      try { callback = JSON.parse(sessionStorage.getItem(YOUTUBE_CALLBACK_KEY) || 'null') } catch { callback = null }
+    }
+    const callbackResult = callback?.result
+    if (callbackResult === 'connected') setMessage('YouTube channel connected successfully.')
+    else if (callbackResult === 'denied') setError('YouTube authorization was cancelled. You can connect again when ready.')
+    else if (callbackResult === 'invalid_state') setError('The YouTube authorization expired or could not be verified. Start the connection again.')
+    else if (callbackResult === 'no_channel') setError('Google authorization succeeded, but this account has no YouTube channel available to MarkIQ.')
+    else if (callbackResult === 'error') {
+      const reason = callback?.reason
+      const messages = {
+        token_exchange: 'Google rejected the authorization code. Check the OAuth redirect URI in Google Cloud and restart the connection.',
+        missing_code_verifier: 'This authorization was started before the PKCE fix. Start a new YouTube connection to finish safely.',
+        channel_lookup: 'Google authorization succeeded, but MarkIQ could not read the YouTube channel. Check YouTube Data API access and granted permissions.',
+        save_connection: 'The YouTube channel was read, but MarkIQ could not save the connection. Check backend database and token encryption settings.',
+        missing_callback_parameters: 'Google returned an incomplete authorization response. Start the connection again.',
+      }
+      setError(messages[reason] || 'YouTube connection failed. Check the backend logs for the callback error and try again.')
+    }
+    if (result) {
+      url.searchParams.delete('youtube')
+      url.searchParams.delete('reason')
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+    }
+    if (callback) window.setTimeout(() => sessionStorage.removeItem(YOUTUBE_CALLBACK_KEY), 0)
+    load({ preserveError: callbackResult === 'error' || callbackResult === 'denied' || callbackResult === 'invalid_state' || callbackResult === 'no_channel' })
   }, [])
 
   async function connect() {
@@ -46,7 +80,7 @@ export default function Integrations() {
     {error && <p className="banner" role="alert">{error}</p>}
     <section className="panel integration-card">
       <div className="integration-heading">
-        <div className="integration-icon"><Youtube size={23} /></div>
+        <div className="integration-icon"><img src={youtubeLogo} alt="YouTube" /></div>
         <div className="integration-title"><span className="eyebrow">Video platform</span><h2>YouTube</h2><p>Google OAuth 2.0 connection for account status and readiness checks.</p></div>
         {loading ? <span className="badge">Checking connection…</span> : status?.connected
           ? <span className="badge completed"><CheckCircle2 size={13} /> Connected</span>

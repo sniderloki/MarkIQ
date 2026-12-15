@@ -1,9 +1,11 @@
 import os
 import logging
+import re
+import secrets
 
 logger = logging.getLogger(__name__)
 from datetime import datetime, timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -61,6 +63,33 @@ def _client_config():
     }}
 
 
+def _safe_frontend_origin(origin: str | None) -> str:
+    """Accept only configured frontend origins (or local development origins)."""
+    if origin:
+        parsed = urlsplit(origin)
+        is_origin_only = parsed.scheme in {"http", "https"} and parsed.netloc and not parsed.path and not parsed.query and not parsed.fragment
+        allowed = origin in config.CORS_ORIGINS or bool(
+            config.CORS_ORIGIN_REGEX and re.fullmatch(config.CORS_ORIGIN_REGEX, origin)
+        )
+        if is_origin_only and allowed:
+            return origin
+    return config.FRONTEND_URL.rstrip("/")
+
+
+def _callback_redirect(state: str | None, result: str, reason: str | None = None) -> RedirectResponse:
+    frontend = config.FRONTEND_URL.rstrip("/")
+    if state:
+        try:
+            state_data = _state_serializer().loads(state, max_age=600)
+            frontend = _safe_frontend_origin(state_data.get("frontend_origin"))
+        except (BadSignature, SignatureExpired):
+            pass
+    params = {"youtube": result}
+    if reason:
+        params["reason"] = reason
+    return RedirectResponse(f"{frontend}/integrations?{urlencode(params)}")
+
+
 @router.get("")
 def list_connections(ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
     return [out(p) for p in db.scalars(select(PlatformConnection).where(
@@ -81,15 +110,22 @@ def youtube_status(ctx: Context = Depends(get_context), db: Session = Depends(ge
 
 
 @router.get("/youtube/connect")
-def youtube_connect(ctx: Context = Depends(get_context)):
+def youtube_connect(request: Request, ctx: Context = Depends(get_context)):
     missing = _oauth_ready()
     if missing:
         raise HTTPException(503, "Configure these backend environment variables first: " + ", ".join(missing))
     flow = Flow.from_client_config(_client_config(), scopes=YOUTUBE_SCOPES)
     flow.redirect_uri = config.YOUTUBE_REDIRECT_URI
+    # The authorization URL is generated in this request, while the code
+    # exchange happens in a fresh callback request. Persist the PKCE verifier
+    # encrypted in signed state so the callback can prove possession without
+    # exposing the verifier in the browser or adding a database record.
+    flow.code_verifier = secrets.token_urlsafe(64)
     signed_state = _state_serializer().dumps({
         "organization_id": ctx.organization.id,
         "user_id": ctx.user.id,
+        "frontend_origin": _safe_frontend_origin(request.headers.get("origin")),
+        "encrypted_code_verifier": encrypt_secret(flow.code_verifier),
         "nonce": os.urandom(24).hex(),
     })
     url, _ = flow.authorization_url(
@@ -102,29 +138,35 @@ def youtube_connect(ctx: Context = Depends(get_context)):
 @router.get("/youtube/callback")
 def youtube_callback(code: str | None = None, state: str | None = None,
                      error: str | None = None, db: Session = Depends(get_db)):
-    frontend = config.FRONTEND_URL.rstrip("/")
     if error:
-        return RedirectResponse(f"{frontend}/integrations?youtube=denied")
+        return _callback_redirect(state, "denied")
     if not code or not state:
-        return RedirectResponse(f"{frontend}/integrations?youtube=error")
+        return _callback_redirect(state, "error", "missing_callback_parameters")
     try:
         state_data = _state_serializer().loads(state, max_age=600)
     except (BadSignature, SignatureExpired):
-        return RedirectResponse(f"{frontend}/integrations?youtube=invalid_state")
+        return _callback_redirect(None, "invalid_state")
+    stage = "token_exchange"
     try:
         flow = Flow.from_client_config(_client_config(), scopes=YOUTUBE_SCOPES, state=state)
         flow.redirect_uri = config.YOUTUBE_REDIRECT_URI
+        encrypted_verifier = state_data.get("encrypted_code_verifier")
+        if not encrypted_verifier:
+            return _callback_redirect(state, "error", "missing_code_verifier")
+        flow.code_verifier = decrypt_secret(encrypted_verifier)
         flow.fetch_token(code=code)
         credentials = flow.credentials
+        stage = "channel_lookup"
         youtube = build("youtube", "v3", credentials=credentials, cache_discovery=False)
         response = youtube.channels().list(part="snippet", mine=True).execute()
         items = response.get("items", [])
         if not items:
-            return RedirectResponse(f"{frontend}/integrations?youtube=no_channel")
+            return _callback_redirect(state, "no_channel")
         channel = items[0]
         channel_id = channel["id"]
         title = channel.get("snippet", {}).get("title", "YouTube channel")
         expires = credentials.expiry.replace(tzinfo=None) if credentials.expiry else None
+        stage = "save_connection"
         connection = db.scalar(select(PlatformConnection).where(
             PlatformConnection.organization_id == int(state_data["organization_id"]),
             PlatformConnection.platform == "youtube",
@@ -144,18 +186,11 @@ def youtube_callback(code: str | None = None, state: str | None = None,
             user_id=int(state_data["user_id"]), action="integration.youtube.connected",
             entity_type="platform_connection", entity_id=channel_id))
         db.commit()
-        return RedirectResponse(f"{frontend}/integrations?youtube=connected")
+        return _callback_redirect(state, "connected")
     except Exception as exc:
         db.rollback()
-
-        logger.exception(
-            "YouTube OAuth callback failed: %s",
-            type(exc).__name__
-        )
-
-        return RedirectResponse(
-            f"{frontend}/integrations?youtube=error"
-        )
+        logger.exception("YouTube OAuth callback failed during %s (%s)", stage, type(exc).__name__)
+        return _callback_redirect(state, "error", stage)
 
 
 @router.delete("/youtube/disconnect", status_code=204)
