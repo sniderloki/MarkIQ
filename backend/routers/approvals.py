@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.deps import Context, get_context, get_owned
@@ -12,6 +12,12 @@ router = APIRouter(prefix="/api/approvals", tags=["Approvals"])
 
 
 class Decision(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    comment: str | None = Field(None, max_length=2000)
+
+
+class BatchDecision(BaseModel):
+    approval_ids: list[int] = Field(min_length=1, max_length=100)
     decision: str = Field(pattern="^(approved|rejected)$")
     comment: str | None = Field(None, max_length=2000)
 
@@ -29,6 +35,43 @@ def list_approvals(status: str = "pending", ctx: Context = Depends(get_context),
              "content": {"id": i.id, "title": i.title, "body": i.body, "channel": code, "content_type": i.content_type,
                          "hashtags": i.hashtags, "media_urls": i.media_urls or [], "scheduled_at": i.scheduled_at}}
             for a, i, name, code in rows]
+
+
+@router.get("/counts")
+def approval_counts(ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
+    rows = db.execute(select(ApprovalRequest.status, func.count(ApprovalRequest.id))
+                      .where(ApprovalRequest.organization_id == ctx.organization.id)
+                      .group_by(ApprovalRequest.status)).all()
+    counts = {status: 0 for status in ("pending", "approved", "rejected")}
+    counts.update({status: count for status, count in rows})
+    return counts
+
+
+@router.post("/batch")
+def batch_decide(data: BatchDecision, ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
+    """Review several pending approvals atomically: all succeed or nothing changes."""
+    ids = list(dict.fromkeys(data.approval_ids))
+    reqs = db.scalars(select(ApprovalRequest).where(
+        ApprovalRequest.id.in_(ids), ApprovalRequest.organization_id == ctx.organization.id,
+    )).all()
+    found = {req.id for req in reqs}
+    missing = [approval_id for approval_id in ids if approval_id not in found]
+    if missing:
+        raise HTTPException(404, f"Approval request(s) not found: {', '.join(map(str, missing))}.")
+    reviewed = [req.id for req in reqs if req.status != "pending"]
+    if reviewed:
+        raise HTTPException(409, f"Approval request(s) already reviewed: {', '.join(map(str, reviewed))}.")
+    try:
+        for req in reqs:
+            review(db, req, data.decision, ctx.user.id, data.comment)
+            db.add(AuditLog(organization_id=ctx.organization.id, user_id=ctx.user.id,
+                            action=f"approval.{data.decision}", entity_type="approval_request", entity_id=str(req.id)))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"updated": len(reqs), "decision": data.decision,
+            "approvals": [{"id": req.id, "status": req.status} for req in reqs]}
 
 
 @router.post("/{approval_id}")

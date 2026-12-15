@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Youtube, CheckCircle2, Unplug, ShieldCheck, LockKeyhole } from 'lucide-react'
+import { Youtube, CheckCircle2, Unplug, ShieldCheck, LockKeyhole, Plug } from 'lucide-react'
 import youtubeLogo from '../assets/youtube.webp'
 import PageHeader from '../components/ui/PageHeader'
 import { apiRequest } from '../services/api'
+import useApi from '../services/useApi'
 
 const YOUTUBE_CALLBACK_KEY = 'markiq_youtube_callback_result'
 
-export default function Integrations() {
+export function YouTubeIntegrationCard() {
   const [status, setStatus] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -75,19 +76,18 @@ export default function Integrations() {
   }
 
   return <>
-    <PageHeader title="Integrations" description="Manage connected platform accounts and the access MarkIQ needs for supported workflows." />
-    {message && <p className="banner" role="status">{message}</p>}
+    {message && <p className="success-banner" role="status">{message}</p>}
     {error && <p className="banner" role="alert">{error}</p>}
-    <section className="panel integration-card">
+    <section className="panel integration-card" style={{ maxWidth: 'none', marginBottom: 16 }}>
       <div className="integration-heading">
         <div className="integration-icon"><img src={youtubeLogo} alt="YouTube" /></div>
-        <div className="integration-title"><span className="eyebrow">Video platform</span><h2>YouTube</h2><p>Google OAuth 2.0 connection for account status and readiness checks.</p></div>
+        <div className="integration-title"><span className="eyebrow">Platform integration</span><h2>YouTube</h2><p>Google OAuth 2.0 connection for video publishing, readiness checks, and metric sync.</p></div>
         {loading ? <span className="badge">Checking connection…</span> : status?.connected
           ? <span className="badge completed"><CheckCircle2 size={13} /> Connected</span>
           : <span className="badge pending">Not connected</span>}
       </div>
       {loading ? <div className="loading-panel"><span className="spinner"/> Checking account and permission status…</div> : <>
-      <div className="integration-permissions"><div><ShieldCheck size={16}/><span><strong>Readiness checks</strong><small>Check whether approved content has required YouTube metadata.</small></span></div><div><LockKeyhole size={16}/><span><strong>Google OAuth permissions</strong><small>Read account details and authorize video upload scope. Publishing is not enabled in MarkIQ.</small></span></div></div>
+      <div className="integration-permissions"><div><ShieldCheck size={16}/><span><strong>Readiness checks</strong><small>Check whether approved content has required YouTube metadata.</small></span></div><div><LockKeyhole size={16}/><span><strong>Google OAuth permissions</strong><small>Read channel details, authorize uploads for approved videos, and sync video statistics.</small></span></div></div>
       <div className="integration-account">
         {status?.connected ? <>
           <p className="field-hint">Connected account</p><p><strong>{status.account_name || 'YouTube channel'}</strong></p>
@@ -103,5 +103,60 @@ export default function Integrations() {
       </div></>}
       {!status?.configured && !loading && <p className="integration-help">To enable connection, configure the Google OAuth client and callback URI in the backend environment.</p>}
     </section>
+  </>
+}
+
+export function ProviderCatalog() {
+  const { data, loading, error } = useApi('/api/integrations/providers')
+  if (loading && !data) return <div className="panel loading-panel"><span className="spinner" /> Loading platform providers…</div>
+  if (error) return <p className="banner" role="alert">{error}</p>
+  const providers = (data || []).filter(provider => provider.platform !== 'youtube')
+  if (!providers.length) return null
+  return <>
+    <div className="detail-section-heading" style={{ marginTop: 22 }}>
+      <div>
+        <h3>More platform providers</h3>
+        <p>YouTube is the only live publisher and metric-sync provider today. Other platforms are registered for future adapters.</p>
+      </div>
+    </div>
+    {providers.map(provider => (
+      <section className="panel integration-card" style={{ maxWidth: 'none', marginBottom: 12 }} key={provider.platform}>
+        <div className="integration-heading">
+          <div className="integration-icon" aria-hidden="true">
+            <span style={{ display: 'grid', placeItems: 'center', width: 48, height: 48, borderRadius: 10, background: '#23262b', color: '#ff946b' }}>
+              <Plug size={22} />
+            </span>
+          </div>
+          <div className="integration-title">
+            <span className="eyebrow">Platform provider</span>
+            <h2>{provider.name}</h2>
+            <p>{provider.description}</p>
+          </div>
+          {provider.connected
+            ? <span className="badge completed"><CheckCircle2 size={13} /> Connected</span>
+            : <span className="badge pending">Not connected</span>}
+        </div>
+        <div className="integration-account">
+          {provider.connected && <p className="field-hint">Connected account: <strong>{provider.account_name || provider.name}</strong></p>}
+          <p className="field-hint">
+            {provider.configured
+              ? 'Backend credentials detected; direct OAuth is not enabled for this provider yet.'
+              : `Backend credentials not configured${provider.missing_configuration?.length ? `: ${provider.missing_configuration.join(', ')}` : '.'}`}
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+            <span className={`badge ${provider.supports_publish ? 'completed' : 'pending'}`}>{provider.supports_publish ? 'Publishing supported' : 'Publishing not enabled'}</span>
+            <span className={`badge ${provider.supports_metrics ? 'completed' : 'pending'}`}>{provider.supports_metrics ? 'Metrics sync supported' : 'Metrics sync not enabled'}</span>
+          </div>
+        </div>
+      </section>
+    ))}
+  </>
+}
+
+export default function Integrations() {
+  return <>
+    <PageHeader title="Integrations" description="Manage connected platform accounts and the access MarkIQ needs for supported workflows." />
+    <YouTubeIntegrationCard />
+    <ProviderCatalog />
   </>
 }

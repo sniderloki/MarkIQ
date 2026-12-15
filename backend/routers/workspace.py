@@ -10,8 +10,8 @@ from backend.config import LLM_API_KEY, LLM_MODEL, LLM_PROVIDER
 from backend.auth.security import hash_password, verify_password
 from backend.deps import Context, get_context
 from database.connection import get_db
-from database.models import (ApprovalRequest, Campaign, CampaignChannel, CampaignMetric, ContentItem, MarketingChannel,
-                             Notification, Subscription, OptimizationRecommendation, WorkflowExecution)
+from database.models import (ApprovalRequest, AuditLog, Campaign, CampaignChannel, CampaignMetric, ContentItem,
+                             MarketingChannel, Notification, Subscription, OptimizationRecommendation, WorkflowExecution)
 from backend.services.analytics.analytics_service import summarize_performance
 
 router = APIRouter(prefix="/api", tags=["Workspace"])
@@ -156,6 +156,10 @@ class PasswordIn(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class PlanIn(BaseModel):
+    plan: str = Field(min_length=1, max_length=40)
+
+
 @router.get("/settings")
 def get_settings(ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
     sub = db.scalar(select(Subscription).where(Subscription.organization_id == ctx.organization.id))
@@ -175,6 +179,28 @@ def update_settings(data: AccountIn, ctx: Context = Depends(get_context), db: Se
     db.add_all([ctx.user, ctx.organization])
     db.commit()
     return get_settings(ctx, db)
+
+
+@router.patch("/settings/plan")
+def update_plan(data: PlanIn, ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
+    """Self-serve plan switch. Billing provider hand-off is not configured, so the plan is stored locally."""
+    if ctx.role != "owner":
+        raise HTTPException(403, "Only the workspace owner can change the plan.")
+    plan = data.plan.strip().lower()
+    if plan not in {"free", "growth", "scale"}:
+        raise HTTPException(422, "Plan must be one of: free, growth, scale.")
+    sub = db.scalar(select(Subscription).where(Subscription.organization_id == ctx.organization.id))
+    if not sub:
+        sub = Subscription(organization_id=ctx.organization.id, plan_name="free", status="trial")
+        db.add(sub)
+    previous = sub.plan_name
+    sub.plan_name = plan
+    if plan != "free":
+        sub.status = "active"
+    db.add(AuditLog(organization_id=ctx.organization.id, user_id=ctx.user.id, action="settings.plan_changed",
+                    entity_type="subscription", entity_id=str(sub.id), details={"from": previous, "to": plan}))
+    db.commit()
+    return {"plan": sub.plan_name, "status": sub.status}
 
 
 @router.post("/settings/password")

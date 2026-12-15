@@ -1,16 +1,19 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 import uuid
 import mimetypes
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from backend import config
 from backend.deps import Context, get_context, get_owned
 from database.connection import get_db
-from database.models import (AgentRun, BusinessProfile, Campaign, CampaignChannel, CampaignExecution, CampaignMetric, ContentItem,
+from database.models import (AgentRun, AuditLog, BusinessProfile, Campaign, CampaignChannel, CampaignExecution, CampaignMetric, ContentItem,
                              MarketingChannel, OptimizationRecommendation, Strategy)
 from backend.services.analytics.analytics_service import summarize_performance
 from orchestrator.workflow import daily_totals, metric_rows, run_campaign_workflow, run_optimization
@@ -18,6 +21,9 @@ from backend.config import UPLOAD_DIR, MAX_UPLOAD_MB
 from backend.schemas.content import ContentCreate, CaptionRequest
 from database.models import PlatformConnection
 from backend.services.llm.client import LLMClient, LLMError
+from backend.services.storage import save_bytes
+from backend.services.token_vault import decrypt_secret
+from backend.services.visual_content.poster_assets import render_poster_asset
 
 router = APIRouter(prefix="/api/campaigns", tags=["Campaigns"])
 EDITABLE = {"draft", "failed", "changes_requested"}
@@ -51,6 +57,12 @@ class PosterRequest(BaseModel):
     width: int = Field(1080, ge=320, le=2160)
     height: int = Field(1350, ge=320, le=3840)
     cta: str = Field("Learn more", max_length=80)
+
+
+def _stored(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
 
 
 def _channels(db, campaign_id):
@@ -173,6 +185,125 @@ def add_metric(campaign_id: int, m: MetricIn, ctx: Context = Depends(get_context
     return {"saved": True}
 
 
+@router.post("/{campaign_id}/metrics/sync")
+def sync_campaign_metrics(campaign_id: int, ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
+    """Sync published YouTube video statistics into today's campaign metrics."""
+    campaign = get_owned(db, Campaign, campaign_id, ctx.organization.id)
+    published = list(db.scalars(select(CampaignExecution).where(
+        CampaignExecution.campaign_id == campaign.id,
+        CampaignExecution.status == "published",
+        CampaignExecution.external_post_id.is_not(None),
+    ).order_by(CampaignExecution.id)))
+    if not published:
+        raise HTTPException(422, "Publish content to YouTube before syncing metrics.")
+
+    connection = db.scalar(select(PlatformConnection).where(
+        PlatformConnection.organization_id == ctx.organization.id,
+        PlatformConnection.platform == "youtube",
+        PlatformConnection.status.in_(("connected", "active")),
+    ).order_by(PlatformConnection.id.desc()))
+    if not connection or not connection.encrypted_access_token:
+        raise HTTPException(409, "Connect a YouTube channel in Integrations before syncing metrics.")
+
+    entries = []
+    for execution in published:
+        item = db.get(ContentItem, execution.content_item_id) if execution.content_item_id else None
+        channel = db.get(MarketingChannel, item.channel_id) if item and item.channel_id else None
+        code = channel.code if channel else None
+        cc_id = execution.campaign_channel_id
+        if cc_id is None and item and item.channel_id:
+            campaign_channel = db.scalar(select(CampaignChannel).where(
+                CampaignChannel.campaign_id == campaign.id,
+                CampaignChannel.channel_id == item.channel_id,
+            ))
+            cc_id = campaign_channel.id if campaign_channel else None
+        if cc_id and code is None:
+            campaign_channel = db.get(CampaignChannel, cc_id)
+            linked = db.get(MarketingChannel, campaign_channel.channel_id) if campaign_channel else None
+            code = linked.code if linked else None
+        if code == "youtube" and cc_id and execution.external_post_id:
+            entries.append({"post_id": execution.external_post_id, "campaign_channel_id": cc_id, "channel": "youtube"})
+    if not entries:
+        raise HTTPException(422, "No published YouTube posts with external video IDs are available to sync.")
+
+    try:
+        credentials = Credentials(
+            token=decrypt_secret(connection.encrypted_access_token),
+            refresh_token=decrypt_secret(connection.encrypted_refresh_token) if connection.encrypted_refresh_token else None,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=config.YOUTUBE_CLIENT_ID,
+            client_secret=config.YOUTUBE_CLIENT_SECRET,
+            scopes=config.YOUTUBE_SCOPES,
+        )
+        youtube = build("youtube", "v3", credentials=credentials, cache_discovery=False)
+        ids = sorted({entry["post_id"] for entry in entries})
+        response = youtube.videos().list(part="statistics", id=",".join(ids)).execute()
+    except Exception as exc:
+        raise HTTPException(502, f"YouTube metrics sync failed: {exc}") from exc
+
+    by_post = {entry["post_id"]: entry for entry in entries}
+    aggregates: dict[int, dict] = {}
+    synced_videos = 0
+    for video in (response.get("items", []) if isinstance(response, dict) else []):
+        entry = by_post.get(str(video.get("id")))
+        if not entry:
+            continue
+        stats = video.get("statistics") or {}
+        views = int(stats.get("viewCount") or 0)
+        likes = int(stats.get("likeCount") or 0)
+        comments = int(stats.get("commentCount") or 0)
+        bucket = aggregates.setdefault(entry["campaign_channel_id"], {
+            "channel": entry["channel"],
+            "campaign_channel_id": entry["campaign_channel_id"],
+            "impressions": 0,
+            "reach": 0,
+            "engagements": 0,
+        })
+        bucket["impressions"] += views
+        bucket["reach"] += views
+        bucket["engagements"] += likes + comments
+        synced_videos += 1
+
+    today = datetime.combine(datetime.now(timezone.utc).date(), datetime.min.time())
+    channels = []
+    for cc_id in sorted(aggregates):
+        bucket = aggregates[cc_id]
+        row = db.scalar(select(CampaignMetric).where(
+            CampaignMetric.campaign_channel_id == cc_id,
+            CampaignMetric.metric_date == today,
+        ))
+        if not row:
+            row = CampaignMetric(campaign_channel_id=cc_id, metric_date=today, clicks=0, conversions=0, spend=0)
+            db.add(row)
+        row.impressions = bucket["impressions"]
+        row.reach = bucket["reach"]
+        row.engagements = bucket["engagements"]
+        channels.append({
+            "channel": bucket["channel"],
+            "campaign_channel_id": cc_id,
+            "impressions": bucket["impressions"],
+            "reach": bucket["reach"],
+            "engagements": bucket["engagements"],
+        })
+
+    db.add(AuditLog(
+        organization_id=ctx.organization.id,
+        user_id=ctx.user.id,
+        action="metrics.synced",
+        entity_type="campaign",
+        entity_id=str(campaign.id),
+        details={"synced_videos": synced_videos, "metric_date": today.date().isoformat(),
+                 "channels": [channel["channel"] for channel in channels]},
+    ))
+    db.commit()
+    return {
+        "campaign_id": campaign.id,
+        "synced_videos": synced_videos,
+        "metric_date": today.date().isoformat(),
+        "channels": channels,
+    }
+
+
 @router.get("/{campaign_id}/analytics")
 def campaign_analytics(campaign_id: int, ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
     get_owned(db, Campaign, campaign_id, ctx.organization.id)
@@ -237,23 +368,19 @@ async def upload_campaign_asset(campaign_id: int, file: UploadFile = File(...),
         raise HTTPException(413, f"File exceeds the configured {MAX_UPLOAD_MB} MB limit.")
     # Basic file signature checks prevent trusting a spoofed browser MIME type.
     signatures = {
-        ".jpg": (b"\\xff\\xd8\\xff",), ".jpeg": (b"\\xff\\xd8\\xff",),
-        ".png": (b"\\x89PNG\\r\\n\\x1a\\n",), ".webp": (b"RIFF",),
-        ".mp4": (b"\\x00\\x00\\x00",), ".mov": (b"\\x00\\x00\\x00",),
-        ".webm": (b"\\x1aE\\xdf\\xa3",),
+        ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",),
+        ".png": (b"\x89PNG\r\n\x1a\n",), ".webp": (b"RIFF",),
+        ".mp4": (b"\x00\x00\x00",), ".mov": (b"\x00\x00\x00",),
+        ".webm": (b"\x1aE\xdf\xa3",),
     }
     if not any(content.startswith(sig) for sig in signatures[extension]):
         raise HTTPException(415, "The file contents do not match the selected file type.")
     asset_type = "video" if extension in {".mp4", ".mov", ".webm"} else "image"
-    folder = UPLOAD_DIR / str(ctx.organization.id) / str(campaign.id)
-    folder.mkdir(parents=True, exist_ok=True)
-    stored = f"{uuid.uuid4().hex}{extension}"
-    destination = folder / stored
-    destination.write_bytes(content)
-    relative = destination.relative_to(UPLOAD_DIR).as_posix()
-    return {"asset_type": asset_type, "filename": filename,
-            "url": f"/uploads/{relative}", "size_bytes": len(content),
-            "mime_type": file.content_type}
+    rel_path = f"{ctx.organization.id}/{campaign.id}/{uuid.uuid4().hex}{extension}"
+    stored = save_bytes(rel_path, content, file.content_type or "application/octet-stream")
+    return {"type": asset_type, "asset_type": asset_type, "filename": filename,
+            "path": stored["path"], "url": stored["url"], "storage": stored["storage"],
+            "size_bytes": len(content), "mime_type": file.content_type}
 
 
 @router.post("/{campaign_id}/content", status_code=201)
@@ -270,12 +397,13 @@ def create_campaign_content(campaign_id: int, data: ContentCreate,
     item = ContentItem(
         organization_id=ctx.organization.id, campaign_id=campaign.id,
         title=data.title, body=data.body, content_type=data.content_type,
-        media_urls=data.media_urls, youtube_metadata=youtube or None, status="draft")
+        media_urls=data.media_urls, youtube_metadata=youtube or None,
+        scheduled_at=_stored(data.scheduled_at), status="draft")
     db.add(item); db.commit(); db.refresh(item)
     return {"id": item.id, "campaign_id": campaign.id, "title": item.title,
             "body": item.body, "content_type": item.content_type,
             "media_urls": item.media_urls, "youtube_metadata": item.youtube_metadata,
-            "status": item.status}
+            "status": item.status, "scheduled_at": item.scheduled_at}
 
 
 @router.post("/{campaign_id}/generate-poster", status_code=201)
@@ -294,17 +422,14 @@ def generate_campaign_poster(campaign_id: int, data: PosterRequest,
     accent = str(guidelines.get("accent_color", "#FF7548"))
     if not all(len(color) == 7 and color.startswith("#") and all(c in "0123456789abcdefABCDEF" for c in color[1:]) for color in (background, accent)):
         raise HTTPException(422, "Brand guideline colors must use #RRGGBB format.")
-    from backend.services.visual_content.poster_generator import generate_poster
-    folder = UPLOAD_DIR / str(ctx.organization.id) / str(campaign.id) / "generated"
-    destination = folder / f"poster-{item.id}-{uuid.uuid4().hex}.png"
     try:
-        metadata = generate_poster(destination, item.title or campaign.name, item.body, data.cta,
-                                   (data.width, data.height), background, accent)
+        asset = render_poster_asset(
+            db=db, organization_id=ctx.organization.id, campaign_id=campaign.id, content_id=item.id,
+            headline=item.title or campaign.name, description=item.body, cta=data.cta,
+            width=data.width, height=data.height, background=background, accent=accent,
+        )
     except OSError as exc:
         raise HTTPException(503, "Poster rendering failed. Check the backend image-rendering dependencies.") from exc
-    asset = {"type": "image", "asset_type": "generated_poster", "filename": destination.name,
-             "url": f"/uploads/{destination.relative_to(UPLOAD_DIR).as_posix()}",
-             "width": metadata["width"], "height": metadata["height"], "version": 1}
     item.media_urls = list(item.media_urls or []) + [asset]
     db.commit()
     return asset
@@ -400,5 +525,5 @@ def youtube_readiness(campaign_id: int, content_id: int,
         "title_valid": bool(title.strip()) and len(title) <= 100,
         "description_valid": len(description) <= 5000,
         "content_status": item.status,
-    }, "issues": errors, "publish_action_enabled": False,
-        "message": "Ready for final review. Publishing is not enabled in this preparation build."}
+    }, "issues": errors, "publish_action_enabled": not errors,
+        "message": "Ready for final review. Approve content before scheduling or publishing to YouTube."}

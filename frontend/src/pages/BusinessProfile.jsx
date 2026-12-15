@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react'
-import { Check } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { NavLink } from 'react-router-dom'
+import { Check, Palette, Plug, Plus, Store, X } from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
 import Field, { SubmitButton } from '../components/auth/Field'
+import CustomSelect from '../components/ui/CustomSelect'
+import { BrandGuidelinesPanel, buildProfilePayload, KnowledgeAssetsPanel, SocialUrlsPanel, WorkspaceAssetsPanel } from './KnowledgeBase'
+import { YouTubeIntegrationCard } from './Integrations'
 import { apiRequest } from '../services/api'
 import useApi from '../services/useApi'
 
 const BUSINESS_TYPES = ['B2B', 'B2C', 'D2C', 'SaaS', 'E-commerce', 'Local Service', 'Agency', 'Nonprofit', 'Other']
 const COMPANY_SIZES = ['Solo (1)', '2-10', '11-50', '51-200', '200+']
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP']
+const PRESET_GOALS = ['Brand awareness', 'Lead generation', 'Sales', 'Engagement', 'Customer retention', 'Product launch']
 const CHANNELS = [
   { code: 'instagram', label: 'Instagram' },
   { code: 'youtube', label: 'YouTube' },
@@ -15,6 +20,27 @@ const CHANNELS = [
   { code: 'x', label: 'X' },
   { code: 'facebook', label: 'Facebook' },
   { code: 'tiktok', label: 'TikTok' },
+]
+
+const SECTION_META = {
+  core: {
+    title: 'Business details',
+    description: 'Main details about your business, offerings, audience, budget, and preferred channels.',
+  },
+  guidelines: {
+    title: 'Brand guidelines & assets',
+    description: 'Define brand voice, visual color tokens, and reference documents used across campaigns.',
+  },
+  integrations: {
+    title: 'Integrations & URLs',
+    description: 'Manage your public social URLs, handles, and connected platform integrations.',
+  },
+}
+
+const SECTION_TABS = [
+  { to: '/business', label: 'Business details', icon: Store, end: true },
+  { to: '/business/guidelines', label: 'Brand guidelines & assets', icon: Palette },
+  { to: '/business/integrations', label: 'Integrations & URLs', icon: Plug },
 ]
 
 const empty = {
@@ -28,64 +54,97 @@ const empty = {
   contact_phone: '',
   country: '',
   location: '',
-  brand_voice: '',
   description: '',
   products_services: '',
   unique_selling_proposition: '',
   audience: '',
-  goals: '',
+  marketing_goals: [],
   competitors_text: '',
   preferred_channels: [],
   monthly_marketing_budget: '',
   budget_currency: 'INR',
-  background_color: '#111315',
-  accent_color: '#FF7548',
-  social_instagram: '',
-  social_youtube: '',
-  social_linkedin: '',
-  social_x: '',
 }
 
-export default function BusinessProfile() {
-  const { data, loading, error } = useApi('/api/business-profile')
+function hydrateForm(data) {
+  if (!data) return empty
+  return {
+    ...empty,
+    business_name: data.business_name ?? '',
+    industry: data.industry ?? '',
+    business_type: data.business_type ?? '',
+    company_size: data.company_size ?? '',
+    founded_year: data.founded_year ?? '',
+    website: data.website ?? '',
+    contact_email: data.contact_email ?? '',
+    contact_phone: data.contact_phone ?? '',
+    country: data.country ?? '',
+    location: data.location ?? '',
+    description: data.description ?? '',
+    products_services: data.products_services ?? '',
+    unique_selling_proposition: data.unique_selling_proposition ?? '',
+    audience: data.target_audience?.description || '',
+    marketing_goals: Array.isArray(data.marketing_goals) ? data.marketing_goals.filter(Boolean) : [],
+    competitors_text: (data.competitors || []).join('\n'),
+    preferred_channels: Array.isArray(data.preferred_channels) ? data.preferred_channels : [],
+    monthly_marketing_budget: data.monthly_marketing_budget ?? '',
+    budget_currency: data.budget_currency || 'INR',
+  }
+}
+
+export default function BusinessProfile({ section = 'core' }) {
+  const meta = SECTION_META[section] || SECTION_META.core
+
+  return (
+    <>
+      <PageHeader title={meta.title} description={meta.description} />
+      <nav className="business-subtabs" aria-label="Business profile sections">
+        {SECTION_TABS.map(({ to, label, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) => `business-subtab ${isActive ? 'active' : ''}`}
+          >
+            <Icon size={14} />
+            <span>{label}</span>
+          </NavLink>
+        ))}
+      </nav>
+
+      {section === 'core' && <CoreDetailsForm />}
+      {section === 'guidelines' && (
+        <>
+          <BrandGuidelinesPanel />
+          <WorkspaceAssetsPanel />
+          <KnowledgeAssetsPanel />
+        </>
+      )}
+      {section === 'integrations' && (
+        <>
+          <SocialUrlsPanel />
+          <YouTubeIntegrationCard />
+        </>
+      )}
+    </>
+  )
+}
+
+function CoreDetailsForm() {
+  const { data, loading, error, reload } = useApi('/api/business-profile')
   const [f, setF] = useState(empty)
+  const [savedSnapshot, setSavedSnapshot] = useState(() => JSON.stringify(empty))
+  const [customGoal, setCustomGoal] = useState('')
   const [state, setState] = useState({ saving: false, saved: false, error: '' })
 
   useEffect(() => {
     if (data) {
-      const guidelines = data.brand_guidelines || {}
-      const socials = data.social_links || {}
-      setF({
-        ...empty,
-        business_name: data.business_name ?? '',
-        industry: data.industry ?? '',
-        business_type: data.business_type ?? '',
-        company_size: data.company_size ?? '',
-        founded_year: data.founded_year ?? '',
-        website: data.website ?? '',
-        contact_email: data.contact_email ?? '',
-        contact_phone: data.contact_phone ?? '',
-        country: data.country ?? '',
-        location: data.location ?? '',
-        brand_voice: data.brand_voice ?? '',
-        description: data.description ?? '',
-        products_services: data.products_services ?? '',
-        unique_selling_proposition: data.unique_selling_proposition ?? '',
-        audience: data.target_audience?.description || '',
-        goals: (data.marketing_goals || []).join('\n'),
-        competitors_text: (data.competitors || []).join('\n'),
-        preferred_channels: Array.isArray(data.preferred_channels) ? data.preferred_channels : [],
-        monthly_marketing_budget: data.monthly_marketing_budget ?? '',
-        budget_currency: data.budget_currency || 'INR',
-        background_color: guidelines.background_color || '#111315',
-        accent_color: guidelines.accent_color || '#FF7548',
-        social_instagram: socials.instagram || '',
-        social_youtube: socials.youtube || '',
-        social_linkedin: socials.linkedin || '',
-        social_x: socials.x || '',
-      })
+      const next = hydrateForm(data)
+      setF(next)
+      setSavedSnapshot(JSON.stringify(next))
     }
   }, [data])
+
+  const isDirty = useMemo(() => JSON.stringify(f) !== savedSnapshot, [f, savedSnapshot])
 
   const set = k => e => {
     setF(x => ({ ...x, [k]: e.target.value }))
@@ -103,6 +162,38 @@ export default function BusinessProfile() {
     setState(s => ({ ...s, saved: false }))
   }
 
+  function toggleGoal(goal) {
+    setF(x => {
+      const exists = x.marketing_goals.some(g => g.toLowerCase() === goal.toLowerCase())
+      return {
+        ...x,
+        marketing_goals: exists
+          ? x.marketing_goals.filter(g => g.toLowerCase() !== goal.toLowerCase())
+          : [...x.marketing_goals, goal],
+      }
+    })
+    setState(s => ({ ...s, saved: false }))
+  }
+
+  function addCustomGoal() {
+    const clean = customGoal.trim()
+    if (!clean) return
+    if (!f.marketing_goals.some(g => g.toLowerCase() === clean.toLowerCase())) {
+      setF(x => ({ ...x, marketing_goals: [...x.marketing_goals, clean] }))
+      setState(s => ({ ...s, saved: false }))
+    }
+    setCustomGoal('')
+  }
+
+  function discardChanges() {
+    try {
+      setF(JSON.parse(savedSnapshot))
+    } catch {
+      setF(empty)
+    }
+    setState({ saving: false, saved: false, error: '' })
+  }
+
   async function save(e) {
     e.preventDefault()
     if (!f.business_name.trim()) {
@@ -111,16 +202,7 @@ export default function BusinessProfile() {
     setState({ saving: true, saved: false, error: '' })
 
     const trimOrNull = v => (String(v ?? '').trim() || null)
-    const social_links = Object.fromEntries(
-      [
-        ['instagram', trimOrNull(f.social_instagram)],
-        ['youtube', trimOrNull(f.social_youtube)],
-        ['linkedin', trimOrNull(f.social_linkedin)],
-        ['x', trimOrNull(f.social_x)],
-      ].filter(([, v]) => v !== null)
-    )
-
-    const body = {
+    const body = buildProfilePayload(data, f.business_name.trim(), {
       business_name: f.business_name.trim(),
       industry: trimOrNull(f.industry),
       business_type: trimOrNull(f.business_type),
@@ -131,43 +213,39 @@ export default function BusinessProfile() {
       contact_phone: trimOrNull(f.contact_phone),
       country: trimOrNull(f.country),
       location: trimOrNull(f.location),
-      brand_voice: trimOrNull(f.brand_voice),
       description: trimOrNull(f.description),
       products_services: trimOrNull(f.products_services),
       unique_selling_proposition: trimOrNull(f.unique_selling_proposition),
       target_audience: f.audience.trim() ? { description: f.audience.trim() } : null,
-      marketing_goals: f.goals.split('\n').map(g => g.trim()).filter(Boolean),
+      marketing_goals: f.marketing_goals,
       competitors: f.competitors_text.split('\n').map(c => c.trim()).filter(Boolean),
       preferred_channels: f.preferred_channels,
       monthly_marketing_budget: f.monthly_marketing_budget !== '' ? Number(f.monthly_marketing_budget) : null,
       budget_currency: f.budget_currency || 'INR',
-      brand_guidelines: {
-        background_color: f.background_color || '#111315',
-        accent_color: f.accent_color || '#FF7548',
-      },
-      social_links: Object.keys(social_links).length ? social_links : null,
-    }
+    })
 
     try {
-      await apiRequest('/api/business-profile', { method: 'PUT', body })
+      const updated = await apiRequest('/api/business-profile', { method: 'PUT', body })
+      const next = hydrateForm(updated)
+      setF(next)
+      setSavedSnapshot(JSON.stringify(next))
       setState({ saving: false, saved: true, error: '' })
+      reload()
     } catch (err) {
       setState({ saving: false, saved: false, error: err.message })
     }
   }
 
+  const customSelectedGoals = f.marketing_goals.filter(
+    g => !PRESET_GOALS.some(p => p.toLowerCase() === g.toLowerCase())
+  )
+
   if (loading) {
-    return (
-      <>
-        <PageHeader title="Business profile" description="Set the business context used for campaign research, planning and content." />
-        <div className="panel loading-panel"><span className="spinner" /> Loading business profile…</div>
-      </>
-    )
+    return <div className="panel loading-panel"><span className="spinner" /> Loading core business details…</div>
   }
 
   return (
     <>
-      <PageHeader title="Business profile" description="A complete business profile gives campaign research, strategy and content generation useful context." />
       {error && <p className="banner" role="alert">{error}</p>}
       <form className="panel form-panel" onSubmit={save} noValidate>
         <div className="form-head" style={{ marginBottom: 14 }}>
@@ -181,19 +259,29 @@ export default function BusinessProfile() {
           <div className="field">
             <label className="field-label" htmlFor="btype">Business type</label>
             <div className="field-box">
-              <select id="btype" value={f.business_type} onChange={set('business_type')}>
-                <option value="">Select type…</option>
-                {BUSINESS_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-              </select>
+              <CustomSelect
+                id="btype"
+                ariaLabel="Business type"
+                className="full field-variant"
+                value={f.business_type}
+                onChange={val => set('business_type')({ target: { value: val } })}
+                placeholder="Select type…"
+                options={[{ value: '', label: 'Select type…' }, ...BUSINESS_TYPES.map(t => ({ value: t, label: t }))]}
+              />
             </div>
           </div>
           <div className="field">
             <label className="field-label" htmlFor="csize">Company size</label>
             <div className="field-box">
-              <select id="csize" value={f.company_size} onChange={set('company_size')}>
-                <option value="">Select size…</option>
-                {COMPANY_SIZES.map(s => <option key={s} value={s}>{s}</option>)}
-              </select>
+              <CustomSelect
+                id="csize"
+                ariaLabel="Company size"
+                className="full field-variant"
+                value={f.company_size}
+                onChange={val => set('company_size')({ target: { value: val } })}
+                placeholder="Select size…"
+                options={[{ value: '', label: 'Select size…' }, ...COMPANY_SIZES.map(s => ({ value: s, label: s }))]}
+              />
             </div>
           </div>
         </div>
@@ -226,58 +314,116 @@ export default function BusinessProfile() {
           <h2>Audience &amp; marketing strategy</h2>
         </div>
         <TextArea id="aud" label="Target audience" value={f.audience} onChange={set('audience')} hint="Who buys from you, and why" />
-        <div className="field-pair">
-          <Field id="voice" label="Brand voice" value={f.brand_voice} onChange={set('brand_voice')} hint="e.g. Warm, witty, plain-spoken" />
-          <div className="field-pair" style={{ gap: 8 }}>
-            <Field id="budget" label="Monthly budget" type="number" min="0" step="0.01" value={f.monthly_marketing_budget} onChange={set('monthly_marketing_budget')} placeholder="0" />
-            <div className="field" style={{ maxWidth: 110 }}>
-              <label className="field-label" htmlFor="curr">Currency</label>
-              <div className="field-box">
-                <select id="curr" value={f.budget_currency} onChange={set('budget_currency')}>
-                  {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </div>
-            </div>
-          </div>
-        </div>
-        <TextArea id="goals" label="Marketing goals" value={f.goals} onChange={set('goals')} hint="One per line" />
+
         <div className="field">
-          <span className="field-label">Preferred channels</span>
+          <label className="field-label" htmlFor="budget">Monthly marketing budget</label>
+          <div className="compound-field">
+            <CustomSelect
+              id="curr"
+              ariaLabel="Budget currency"
+              className="compound-variant"
+              value={f.budget_currency}
+              onChange={val => set('budget_currency')({ target: { value: val } })}
+              options={CURRENCIES.map(c => ({ value: c, label: c }))}
+            />
+            <input
+              id="budget"
+              type="number"
+              min="0"
+              step="0.01"
+              className="compound-input"
+              value={f.monthly_marketing_budget}
+              onChange={set('monthly_marketing_budget')}
+              placeholder="e.g. 25,000"
+            />
+          </div>
+          <span className="field-hint">Optional planned monthly spend.</span>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Marketing goals</span>
           <div className="chips">
-            {CHANNELS.map(ch => (
+            {PRESET_GOALS.map(goal => {
+              const active = f.marketing_goals.some(g => g.toLowerCase() === goal.toLowerCase())
+              return (
+                <button
+                  key={goal}
+                  type="button"
+                  className={`chip ${active ? 'on' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => toggleGoal(goal)}
+                >
+                  {active && <Check size={13} />} {goal}
+                </button>
+              )
+            })}
+            {customSelectedGoals.map(goal => (
               <button
-                key={ch.code}
+                key={goal}
                 type="button"
-                className={`chip ${f.preferred_channels.includes(ch.code) ? 'on' : ''}`}
-                onClick={() => toggleChannel(ch.code)}
+                className="chip on"
+                aria-pressed="true"
+                onClick={() => toggleGoal(goal)}
+                title="Click to remove custom goal"
               >
-                {ch.label}
+                {goal} <X size={13} />
               </button>
             ))}
           </div>
+          <div className="goal-custom-row">
+            <div className="field-box">
+              <input
+                type="text"
+                aria-label="Add custom marketing goal"
+                value={customGoal}
+                onChange={e => setCustomGoal(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCustomGoal() } }}
+                placeholder="Add a custom goal (e.g. App downloads)…"
+              />
+            </div>
+            <button type="button" className="ghost-dark" onClick={addCustomGoal}><Plus size={14} /> Add</button>
+          </div>
+          <span className="field-hint">Select structured goals so campaign workflows align strategy and messaging.</span>
         </div>
 
-        <div className="form-head" style={{ marginTop: 22, marginBottom: 14 }}>
-          <h2>Brand guidelines &amp; social links</h2>
-        </div>
-        <div className="field-pair">
-          <Field id="bgc" label="Poster background color" value={f.background_color} onChange={set('background_color')} hint="Hex color (#RRGGBB)" />
-          <Field id="acc" label="Poster accent color" value={f.accent_color} onChange={set('accent_color')} hint="Hex color (#RRGGBB)" />
-        </div>
-        <div className="field-pair">
-          <Field id="sig" label="Instagram URL / handle" value={f.social_instagram} onChange={set('social_instagram')} />
-          <Field id="syt" label="YouTube channel URL" value={f.social_youtube} onChange={set('social_youtube')} />
-        </div>
-        <div className="field-pair">
-          <Field id="sli" label="LinkedIn URL" value={f.social_linkedin} onChange={set('social_linkedin')} />
-          <Field id="sx" label="X (Twitter) URL / handle" value={f.social_x} onChange={set('social_x')} />
+        <div className="field">
+          <span className="field-label">Preferred channels</span>
+          <div className="chips">
+            {CHANNELS.map(ch => {
+              const active = f.preferred_channels.includes(ch.code)
+              return (
+                <button
+                  key={ch.code}
+                  type="button"
+                  className={`chip ${active ? 'on' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => toggleChannel(ch.code)}
+                >
+                  {active && <Check size={13} />} {ch.label}
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         {state.error && <span className="field-error" role="alert">{state.error}</span>}
-        <div className="form-actions">
+        <div className="form-actions" style={{ marginTop: 18 }}>
           <SubmitButton loading={state.saving}>Save profile</SubmitButton>
           {state.saved && <span className="saved"><Check size={16} /> Saved</span>}
         </div>
+
+        {isDirty && (
+          <div className="sticky-save-bar" role="region" aria-label="Unsaved changes bar">
+            <div className="sticky-save-status">
+              <span className="sticky-save-dot" />
+              <span>Unsaved changes to your business profile</span>
+            </div>
+            <div className="sticky-save-actions">
+              <button type="button" className="ghost-dark" disabled={state.saving} onClick={discardChanges}>Discard</button>
+              <SubmitButton loading={state.saving}>Save profile</SubmitButton>
+            </div>
+          </div>
+        )}
       </form>
     </>
   )

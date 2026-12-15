@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -7,6 +9,7 @@ class ContentCreate(BaseModel):
     content_type: str = Field(default="video", max_length=50)
     media_urls: list[dict] = Field(default_factory=list)
     youtube_metadata: dict = Field(default_factory=dict)
+    scheduled_at: datetime | None = None
 
 
 class CaptionRequest(BaseModel):

@@ -1,73 +1,188 @@
 import logo from '../../assets/markiq-logo.png'
 import { useEffect, useState } from 'react'
 import { NavLink, Link, useLocation } from 'react-router-dom'
+import { useAuth } from '../../context/AuthContext'
 import { apiRequest } from '../../services/api'
 import useApi from '../../services/useApi'
 import {
-  BarChart3, BookOpen, Bot, CalendarDays, CheckCircle2, ChevronDown,
+  BarChart3, Building2, CalendarDays, CheckCircle2, ChevronDown,
   ChevronRight, Clapperboard, LayoutDashboard,
-  Megaphone, Plug, Settings2, Sparkles, Store,
+  Megaphone, Palette, Plug, Sparkles, Store,
 } from 'lucide-react'
 
 const navigation = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/business', label: 'Business Profile', icon: Store },
-  { to: '/campaigns', label: 'Campaigns', icon: Megaphone },
 ]
 const groups = [
-  { label: 'Content Studio', icon: Clapperboard, items: [
-    { label: 'Campaign workspace', icon: Megaphone, to: '/campaigns' },
-    { label: 'Content calendar', icon: CalendarDays, to: '/calendar' },
+  { label: 'Business profile', icon: Store, items: [
+    { label: 'Business details', icon: Store, to: '/business', end: true },
+    { label: 'Brand guidelines & assets', icon: Palette, to: '/business/guidelines' },
+    { label: 'Integrations & URLs', icon: Plug, to: '/business/integrations' },
   ] },
-  { label: 'Marketing Intelligence', icon: Bot, items: [
+  { label: 'Content studio', icon: Clapperboard, items: [
+    { label: 'Campaigns', icon: Megaphone, to: '/campaigns' },
+    { label: 'Content calendar', icon: CalendarDays, to: '/calendar' },
+    { label: 'Approvals', icon: CheckCircle2, to: '/approvals' },
     { label: 'Workflow status', icon: Sparkles, to: '/agents' },
-    { label: 'Analytics & reports', icon: BarChart3, to: '/analytics' },
   ] },
 ]
 const finalLinks = [
-  { to: '/approvals', label: 'Approvals', icon: CheckCircle2 },
-  { to: '/knowledge', label: 'Brand Guidelines & Assets', icon: BookOpen },
-  { to: '/integrations', label: 'Integrations', icon: Plug },
+  { to: '/analytics', label: 'Analytics & reports', icon: BarChart3 },
 ]
+
+function capitalizeWord(value, fallback) {
+  const raw = String(value || fallback || '').trim()
+  if (!raw) return ''
+  return raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase()
+}
 
 export default function Sidebar({ mobileOpen = false, onNavigate = () => {} }) {
   const location = useLocation()
+  const { organization, switchWorkspace } = useAuth()
   const settings = useApi('/api/settings')
-  const [expanded, setExpanded] = useState({ 'Content Studio': true, 'Marketing Intelligence': true })
+  const workspaces = useApi('/api/workspaces')
+  const [expanded, setExpanded] = useState({ 'Business profile': true, 'Content studio': true })
+  const [wsOpen, setWsOpen] = useState(false)
+  const [wsBusy, setWsBusy] = useState(false)
+
+  function activateWorkspace(workspace) {
+    switchWorkspace(workspace)
+    window.location.reload()
+  }
+
+  async function createWorkspace() {
+    const name = window.prompt('Name your new workspace')
+    if (!name || name.trim().length < 2) return
+    setWsBusy(true)
+    try {
+      const created = await apiRequest('/api/workspaces', { body: { name: name.trim() } })
+      activateWorkspace(created)
+    } catch (e) {
+      window.alert(e.message)
+      setWsBusy(false)
+    }
+  }
+
   useEffect(() => {
-    setExpanded(current => ({ ...current, 'Content Studio': ['/campaigns', '/calendar'].includes(location.pathname) || current['Content Studio'],
-      'Marketing Intelligence': ['/agents', '/analytics'].includes(location.pathname) || current['Marketing Intelligence'] }))
+    setExpanded(current => ({
+      ...current,
+      'Business profile': location.pathname.startsWith('/business') || current['Business profile'],
+      'Content studio': ['/campaigns', '/calendar', '/approvals', '/agents'].includes(location.pathname) || current['Content studio'],
+    }))
+    setWsOpen(false)
   }, [location.pathname])
-  const org = settings.data?.organization?.name || 'Workspace'
-  const plan = settings.data?.subscription?.plan || 'Workspace'
-  const status = settings.data?.subscription?.status || 'Active'
+
+  const org = settings.data?.organization?.name || organization?.name || 'Workspace'
+  const role = capitalizeWord(settings.data?.role, 'Member')
+  const plan = capitalizeWord(settings.data?.subscription?.plan, 'Workspace')
+  const status = capitalizeWord(settings.data?.subscription?.status, 'Active')
+
   return <>
     {mobileOpen && <button aria-label="Close navigation" className="sidebar-backdrop" onClick={onNavigate} />}
     <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
       <Link to="/" className="brand" onClick={onNavigate}><img src={logo} alt="MarkIQ" /><span>Marketing Automation Platform</span></Link>
+
+      <div className="sidebar-workspace-wrap">
+        <button
+          type="button"
+          className="sidebar-workspace"
+          aria-expanded={wsOpen}
+          onClick={() => setWsOpen(open => !open)}
+        >
+          <span className="workspace-badge-icon"><Building2 size={15} /></span>
+          <span className="workspace-meta">
+            <strong>{org}</strong>
+            <small>{role} workspace</small>
+          </span>
+          <ChevronDown size={15} className={`workspace-chevron ${wsOpen ? 'open' : ''}`} />
+        </button>
+        {wsOpen && (
+          <div className="sidebar-workspace-menu">
+            <div className="sidebar-workspace-active">
+              <span>Active workspace</span>
+              <strong>{org}</strong>
+            </div>
+            {(workspaces.data || []).map(workspace => (
+              <button
+                key={workspace.id}
+                type="button"
+                className={`sidebar-workspace-option ${workspace.is_active ? 'active' : ''}`}
+                disabled={workspace.is_active || wsBusy}
+                onClick={() => activateWorkspace(workspace)}
+              >
+                <span>{workspace.name}</span>
+                <small>{workspace.role === 'owner' ? 'Owner' : 'Member'}</small>
+              </button>
+            ))}
+            <button type="button" className="sidebar-workspace-option new" disabled={wsBusy} onClick={createWorkspace}>
+              <span>+ New workspace</span>
+            </button>
+            <Link to="/settings" onClick={() => { setWsOpen(false); onNavigate() }}>Manage workspace settings</Link>
+          </div>
+        )}
+      </div>
+
       <div className="sidebar-scroll">
         <p className="nav-label">Workspace</p>
         <nav className="nav-links">
-          {navigation.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} onClick={onNavigate} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-            <Icon size={18} strokeWidth={1.8} /><span>{label}</span></NavLink>)}
-          {groups.map(group => { const open = expanded[group.label]; const GroupIcon = group.icon
-            return <div className={`nav-group ${open ? 'expanded' : ''}`} key={group.label}>
-              <button type="button" aria-expanded={open} className={`nav-link nav-group-toggle ${group.items.some(item => location.pathname === item.to) ? 'group-active' : ''}`} onClick={() => setExpanded(s => ({ ...s, [group.label]: !s[group.label] }))}>
-                <GroupIcon size={18} strokeWidth={1.8} /><span>{group.label}</span>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              </button>
-              {open && <div className="nav-submenu">{group.items.map(item => { const Icon = item.icon
-                return <NavLink key={item.label} to={item.to} onClick={onNavigate} className={({ isActive }) => `nav-sublink ${isActive ? 'active' : ''}`} title={item.label}>
-                  <span className="submenu-dot" /><Icon size={15} /><span>{item.label}</span>
-                </NavLink>})}</div>}
-            </div>})}
-          {finalLinks.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} onClick={onNavigate} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-            <Icon size={18} strokeWidth={1.8} /><span>{label}</span></NavLink>)}
+          {navigation.map(({ to, label, icon: Icon, end }) => (
+            <NavLink key={to} to={to} end={end} onClick={onNavigate} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+              <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
+            </NavLink>
+          ))}
+          {groups.map(group => {
+            const open = expanded[group.label]
+            const GroupIcon = group.icon
+            const groupActive = group.items.some(item => location.pathname === item.to)
+            return (
+              <div className={`nav-group ${open ? 'expanded' : ''}`} key={group.label}>
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  className={`nav-link nav-group-toggle ${groupActive ? 'group-active' : ''}`}
+                  onClick={() => setExpanded(s => ({ ...s, [group.label]: !s[group.label] }))}
+                >
+                  <GroupIcon size={18} strokeWidth={1.8} />
+                  <span>{group.label}</span>
+                  {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                </button>
+                {open && (
+                  <div className="nav-submenu">
+                    {group.items.map(item => {
+                      const Icon = item.icon
+                      return (
+                        <NavLink
+                          key={item.to}
+                          to={item.to}
+                          end={item.end}
+                          onClick={onNavigate}
+                          className={({ isActive }) => `nav-sublink ${isActive ? 'active' : ''}`}
+                        >
+                          <Icon size={15} />
+                          <span>{item.label}</span>
+                        </NavLink>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          {finalLinks.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} onClick={onNavigate} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+              <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
+            </NavLink>
+          ))}
         </nav>
       </div>
       <div className="sidebar-bottom">
-        <Link to="/settings" onClick={onNavigate} className="workspace-plan"><span className="plan-crown"><Sparkles size={19} /></span><span><strong>{plan}</strong><small>{status} · {org}</small></span><ChevronRight size={17} /></Link>
+        <Link to="/settings" onClick={onNavigate} className="workspace-plan">
+          <span>
+            <strong>{plan}</strong>
+            <small>{status} · {org}</small>
+          </span>
+        </Link>
         <SystemStatus />
-        <NavLink to="/settings" onClick={onNavigate} className={({ isActive }) => `nav-link settings-link ${isActive ? 'active' : ''}`}><Settings2 size={18} /><span>Settings</span></NavLink>
       </div>
     </aside>
   </>

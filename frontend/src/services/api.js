@@ -11,6 +11,14 @@ export const session = {
     storage.setItem(KEY, JSON.stringify(value))
   },
   clear: () => { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY) },
+  updateOrganization: organization => {
+    const storage = localStorage.getItem(KEY) ? localStorage : sessionStorage.getItem(KEY) ? sessionStorage : null
+    if (!storage) return
+    try {
+      const current = JSON.parse(storage.getItem(KEY))
+      storage.setItem(KEY, JSON.stringify({ ...current, organization }))
+    } catch { /* ignore malformed session */ }
+  },
 }
 
 export async function apiRequest(path, { body, method, headers, ...options } = {}) {
@@ -52,6 +60,12 @@ export async function apiRequest(path, { body, method, headers, ...options } = {
     throw error
   }
   return response.status === 204 ? null : response.json()
+}
+
+export function resolveAssetUrl(url) {
+  if (!url) return ''
+  if (/^(https?:)?\/\//i.test(url) || url.startsWith('data:') || url.startsWith('blob:')) return url
+  return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`
 }
 
 export { API_BASE_URL }

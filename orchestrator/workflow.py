@@ -8,7 +8,8 @@ from pathlib import Path
 from sqlalchemy import select
 
 from backend.services.content.content_generator import ContentGenerator
-from backend.services.marketing.document_context import extract_text
+from backend.services.marketing.document_context import extract_text_from_bytes
+from backend.services.storage import read_bytes
 from backend.services.marketing.research_service import ResearchService
 from backend.services.marketing.strategy_service import StrategyService
 from backend.services.analytics.rules_engine import recommendations
@@ -92,7 +93,7 @@ def _load_knowledge(db, organization_id: int, limit: int = 5, max_chars: int = 1
         if not doc.storage_path:
             continue
         try:
-            text = extract_text(Path(doc.storage_path)).strip()
+            text = extract_text_from_bytes(read_bytes(doc.storage_path), doc.filename).strip()
         except (OSError, ValueError):
             continue
         if text:
