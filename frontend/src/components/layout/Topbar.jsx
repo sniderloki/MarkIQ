@@ -1,42 +1,98 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bell, LogOut, Search, Settings2 } from 'lucide-react'
+import { Bell, ChevronDown, Command, LogOut, Megaphone, Menu, Search, Settings2, X } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { session } from '../../services/api'
+import { useAuth } from '../../context/AuthContext'
+import useApi from '../../services/useApi'
+import { apiRequest } from '../../services/api'
 
 const titles = {
-  '/': 'Dashboard', '/business': 'Business profile', '/campaigns': 'Campaigns',
-  '/calendar': 'Content calendar', '/agents': 'AI agents', '/approvals': 'Approvals',
-  '/analytics': 'Analytics and reports', '/knowledge': 'Knowledge base',
+  '/': 'Dashboard', '/business': 'Business Profile', '/campaigns': 'Campaigns',
+  '/calendar': 'Content Calendar', '/agents': 'Marketing Intelligence', '/approvals': 'Approvals',
+  '/analytics': 'Analytics & Reports', '/knowledge': 'Brand Guidelines & Assets',
   '/integrations': 'Integrations', '/settings': 'Settings',
 }
 
-export default function Topbar() {
+export default function Topbar({ onMenuClick }) {
   const { pathname } = useLocation()
-  const [open, setOpen] = useState(false)
+  const { user, organization, logout } = useAuth()
   const nav = useNavigate()
-  const user = session.get()?.user
-  const initial = (user?.name || 'U').trim()[0].toUpperCase()
-  const ref = useRef()
+  const notifications = useApi('/api/notifications')
+  const [query, setQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchResults, setSearchResults] = useState([])
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const [noticeOpen, setNoticeOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const searchRef = useRef(null)
+  const noticeRef = useRef(null)
+  const accountRef = useRef(null)
+  const initial = (user?.full_name || user?.name || 'U').trim()[0].toUpperCase()
+  const unread = (notifications.data || []).filter(n => !n.is_read).length
+
   useEffect(() => {
-    const close = e => { if (!ref.current?.contains(e.target) || e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', close); document.addEventListener('keydown', close)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close) }
+    const outside = event => {
+      if (!searchRef.current?.contains(event.target)) setSearchOpen(false)
+      if (!noticeRef.current?.contains(event.target)) setNoticeOpen(false)
+      if (!accountRef.current?.contains(event.target)) setAccountOpen(false)
+      if (event.key === 'Escape') { setSearchOpen(false); setNoticeOpen(false); setAccountOpen(false) }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setSearchOpen(true); searchRef.current?.querySelector('input')?.focus() }
+    }
+    document.addEventListener('mousedown', outside); document.addEventListener('keydown', outside)
+    return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', outside) }
   }, [])
-  useEffect(() => setOpen(false), [pathname])
-  return (
-    <header className="topbar">
-      <div className="breadcrumb"><span>Workspace</span><span>/</span><strong>{titles[pathname] || 'Not found'}</strong></div>
-      <div className="topbar-actions">
-        <button className="icon-button" aria-label="Search"><Search size={18} /></button>
-        <button className="icon-button" aria-label="Notifications"><Bell size={18} /></button>
-        <div className="account" ref={ref}>
-          <button className="mini-avatar" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)} title={user?.email}>{initial}</button>
-          <div className={`menu ${open ? 'open' : ''}`} role="menu">
-            <Link to="/settings" role="menuitem"><Settings2 size={16} /> Settings</Link>
-            <button role="menuitem" onClick={() => { session.clear(); nav('/login') }}><LogOut size={16} /> Sign out</button>
-          </div>
-        </div>
+  useEffect(() => { setSearchOpen(false); setNoticeOpen(false); setAccountOpen(false) }, [pathname])
+  useEffect(() => {
+    if (query.trim().length < 2) { setSearchResults([]); setSearchError(''); setSearchLoading(false); return }
+    let active = true
+    const timer = setTimeout(async () => {
+      setSearchLoading(true)
+      try { const result = await apiRequest(`/api/search?q=${encodeURIComponent(query.trim())}`); if (active) { setSearchResults(result.results || []); setSearchError('') } }
+      catch (error) { if (active) { setSearchResults([]); setSearchError(error.message) } }
+      finally { if (active) setSearchLoading(false) }
+    }, 220)
+    return () => { active = false; clearTimeout(timer) }
+  }, [query])
+
+  async function readAll() {
+    try { await apiRequest('/api/notifications/read-all', { method: 'POST' }); await notifications.reload() } catch { /* notification read state remains available in inbox */ }
+  }
+
+  return <header className="topbar">
+    <div className="topbar-context">
+      <button type="button" className="mobile-menu-button" onClick={onMenuClick} aria-label="Open navigation"><Menu size={20} /></button>
+      <span>Workspace</span><span className="topbar-divider">/</span><strong>{titles[pathname] || 'MarkIQ'}</strong>
+      <div className="workspace-select" title="Current authenticated workspace"><span>{organization?.name || 'Workspace'}</span><ChevronDown size={15} /></div>
+    </div>
+    <div className="topbar-actions">
+      <div className={`global-search ${searchOpen ? 'focused' : ''}`} ref={searchRef}>
+        <Search size={17} /><input value={query} onFocus={() => setSearchOpen(true)} onChange={event => setQuery(event.target.value)} placeholder="Search campaigns, content, or insights..." aria-label="Search campaigns" />
+        {query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery('')}><X size={14} /></button>}
+        {!query && <kbd><Command size={11} /> K</kbd>}
+        {searchOpen && <div className="search-results">
+          {query ? searchLoading ? <span className="search-empty">Searching campaigns and content…</span> : searchError ? <span className="search-empty">Search unavailable: {searchError}</span> : searchResults.length ? searchResults.map(item => <button type="button" key={`${item.type}-${item.id}`} onClick={() => { nav(`/campaigns?campaign=${item.campaign_id}`); setQuery(''); setSearchOpen(false) }}><Search size={15} /><span><strong>{item.title}</strong><small>{item.type === 'campaign' ? 'Campaign' : item.detail}</small></span></button>) : <span className="search-empty">No matching campaigns or content</span>
+            : <><Link to="/campaigns" onClick={() => setSearchOpen(false)}><MegaphoneIcon /><span><strong>Campaigns</strong><small>Search and manage campaign briefs</small></span></Link><Link to="/analytics" onClick={() => setSearchOpen(false)}><Search size={15} /><span><strong>Insights</strong><small>View recorded performance</small></span></Link></>}
+        </div>}
       </div>
-    </header>
-  )
+      <div className="topbar-popover-anchor" ref={noticeRef}>
+        <button type="button" className={`topbar-icon-button ${noticeOpen ? 'selected' : ''}`} aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => { setNoticeOpen(value => !value); setAccountOpen(false) }}>
+          <Bell size={19} />{unread > 0 && <span className="notification-dot" />}
+        </button>
+        {noticeOpen && <div className="topbar-popover notifications-popover"><div className="popover-heading"><strong>Notifications</strong>{unread > 0 && <button type="button" onClick={readAll}>Mark all read</button>}</div>
+          {notifications.loading ? <p>Loading notifications…</p> : !notifications.data?.length ? <p>You’re all caught up.</p> : notifications.data.slice(0, 6).map(item => <div className={`notification-item ${item.is_read ? '' : 'unread'}`} key={item.id}><span className="notification-dot small" /><div><strong>{item.title}</strong><p>{item.message}</p><small>{new Date(item.created_at).toLocaleString()}</small></div></div>)}
+        </div>}
+      </div>
+      <div className="topbar-popover-anchor" ref={accountRef}>
+        <button type="button" className="account-trigger" aria-haspopup="menu" aria-expanded={accountOpen} onClick={() => { setAccountOpen(value => !value); setNoticeOpen(false) }} title={user?.email}>
+          <span className="user-avatar">{initial}</span><ChevronDown size={15} />
+        </button>
+        {accountOpen && <div className="topbar-popover account-popover" role="menu"><div className="account-summary"><strong>{user?.full_name || user?.name || 'Account'}</strong><small>{user?.email}</small></div>
+          <Link role="menuitem" to="/settings"><Settings2 size={16} />Settings</Link>
+          <button role="menuitem" onClick={() => { logout(); nav('/login') }}><LogOut size={16} />Sign out</button>
+        </div>}
+      </div>
+    </div>
+  </header>
 }
+
+function MegaphoneIcon() { return <Megaphone size={15} /> }

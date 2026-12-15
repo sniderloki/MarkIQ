@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -35,10 +35,24 @@ class Context:
     role: str
 
 
-def get_context(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Context:
-    membership = db.scalar(select(OrganizationMember).where(OrganizationMember.user_id == user.id, OrganizationMember.status == "active"))
+def get_context(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    organization_id: int | None = Header(default=None, alias="X-Organization-Id"),
+) -> Context:
+    membership_query = select(OrganizationMember).where(
+        OrganizationMember.user_id == user.id,
+        OrganizationMember.status == "active",
+    )
+    if organization_id is not None:
+        membership_query = membership_query.where(OrganizationMember.organization_id == organization_id)
+    else:
+        membership_query = membership_query.order_by(OrganizationMember.organization_id)
+    membership = db.scalar(membership_query)
     org = db.get(Organization, membership.organization_id) if membership else None
     if not org or not org.is_active:
+        if organization_id is not None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Selected workspace is not available to this account.")
         raise HTTPException(status.HTTP_403_FORBIDDEN, "No active organization for this account.")
     return Context(user=user, organization=org, role=membership.role)
 

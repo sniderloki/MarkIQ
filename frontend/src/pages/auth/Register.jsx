@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { apiRequest, session } from '../../services/api'
 import Field, { SubmitButton, isEmail } from '../../components/auth/Field'
+import { useAuth } from '../../context/AuthContext'
 
 const labels = ['Too short', 'Weak', 'Fair', 'Good', 'Strong']
 function strength(p) {
@@ -11,6 +11,7 @@ function strength(p) {
 
 export default function Register() {
   const nav = useNavigate()
+  const { register } = useAuth()
   const [form, setForm] = useState({ name: '', business: '', email: '', password: '', terms: false })
   const [errors, setErrors] = useState({})
   const [loading, setLoading] = useState(false)
@@ -22,13 +23,13 @@ export default function Register() {
     const errs = {}
     if (!form.name.trim()) errs.name = 'Enter your name.'
     if (!isEmail(form.email)) errs.email = 'Enter a valid email address.'
-    if (score < 2) errs.password = 'Use at least 8 characters with a number or capital letter.'
+    if (score < 2) errs.password = 'Use at least 8 characters and include an uppercase letter, number, or symbol.'
     if (!form.terms) errs.terms = 'Accept the terms to continue.'
     setErrors(errs)
     if (Object.keys(errs).length) return
     setLoading(true)
     try {
-      session.set(await apiRequest('/api/auth/register', { body: { name: form.name, email: form.email, password: form.password, business: form.business || null } }))
+      await register({ name: form.name, email: form.email, password: form.password, business: form.business || null })
       nav('/business')
     } catch (err) {
       setErrors({ email: err.message }); setLoading(false)

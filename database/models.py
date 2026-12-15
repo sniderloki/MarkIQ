@@ -125,6 +125,22 @@ class AgentRun(TimestampMixin, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class WorkflowExecution(TimestampMixin, Base):
+    __tablename__ = "workflow_executions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_id: Mapped[int | None] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), index=True)
+    initiated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    workflow_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="queued")
+    current_step: Mapped[str | None] = mapped_column(String(80))
+    input_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    output_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class Strategy(TimestampMixin, Base):
     __tablename__ = "strategies"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

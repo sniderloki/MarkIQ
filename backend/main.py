@@ -18,7 +18,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="MarkIQ API", description="API for the MarkIQ multi-agent digital marketing platform.", version="0.2.0")
+app = FastAPI(title="MarkIQ API", description="Marketing workflow, content and analytics API.", version="0.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,7 +26,7 @@ app.add_middleware(
     allow_origin_regex=config.CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Organization-Id"],
 )
 
 app.mount('/uploads', StaticFiles(directory=str(UPLOAD_DIR)), name='uploads')

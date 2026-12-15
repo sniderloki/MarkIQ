@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ai_services.rag_service import TEXT_TYPES, RAGService, extract_text
+from backend.services.marketing.document_context import TEXT_TYPES, extract_text
 from backend.config import MAX_UPLOAD_MB, UPLOAD_DIR
 from backend.deps import Context, get_context, get_owned
 from database.connection import get_db
@@ -57,4 +57,18 @@ def delete_doc(doc_id: int, ctx: Context = Depends(get_context), db: Session = D
 
 @router.get("/search")
 def search(q: str, ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
-    return RAGService(db, ctx.organization.id).search(q)
+    terms = {part.casefold() for part in q.split() if len(part) > 2}
+    results = []
+    for doc in db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.organization_id == ctx.organization.id,
+            KnowledgeDocument.processing_status == "ready").order_by(KnowledgeDocument.created_at.desc())):
+        if not doc.storage_path:
+            continue
+        try:
+            content = extract_text(Path(doc.storage_path))
+        except (OSError, ValueError):
+            continue
+        lines = [line.strip() for line in content.splitlines() if line.strip()]
+        matches = [line for line in lines if any(term in line.casefold() for term in terms)] if terms else lines[:3]
+        if matches:
+            results.append({"document_id": doc.id, "filename": doc.filename, "matches": matches[:5]})
+    return results

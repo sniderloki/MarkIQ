@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Plug, Youtube, CheckCircle2, AlertCircle, ExternalLink, Unplug } from 'lucide-react'
+import { Youtube, CheckCircle2, Unplug, ShieldCheck, LockKeyhole } from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
 import { apiRequest } from '../services/api'
 
@@ -8,12 +8,14 @@ export default function Integrations() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(true)
 
   async function load() {
     try {
       const result = await apiRequest('/api/integrations/youtube/status')
       setStatus(result)
     } catch (e) { setError(e.message) }
+    finally { setLoading(false) }
   }
   useEffect(() => {
     const query = new URLSearchParams(window.location.search)
@@ -39,24 +41,23 @@ export default function Integrations() {
   }
 
   return <>
-    <PageHeader title="Integrations" description="Connect the platforms MarkIQ can prepare content for and publish to." />
+    <PageHeader title="Integrations" description="Manage connected platform accounts and the access MarkIQ needs for supported workflows." />
     {message && <p className="banner" role="status">{message}</p>}
     {error && <p className="banner" role="alert">{error}</p>}
-    <section className="panel" style={{ maxWidth: 760 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-        <div className="agent-step"><Youtube size={22} /></div>
-        <div style={{ flex: 1 }}>
-          <h2>YouTube</h2>
-          <p className="panel-sub">Connect a channel using Google OAuth 2.0.</p>
-        </div>
-        {status?.connected
+    <section className="panel integration-card">
+      <div className="integration-heading">
+        <div className="integration-icon"><Youtube size={23} /></div>
+        <div className="integration-title"><span className="eyebrow">Video platform</span><h2>YouTube</h2><p>Google OAuth 2.0 connection for account status and readiness checks.</p></div>
+        {loading ? <span className="badge">Checking connection…</span> : status?.connected
           ? <span className="badge completed"><CheckCircle2 size={13} /> Connected</span>
           : <span className="badge pending">Not connected</span>}
       </div>
-      <div style={{ marginTop: 20 }}>
+      {loading ? <div className="loading-panel"><span className="spinner"/> Checking account and permission status…</div> : <>
+      <div className="integration-permissions"><div><ShieldCheck size={16}/><span><strong>Readiness checks</strong><small>Check whether approved content has required YouTube metadata.</small></span></div><div><LockKeyhole size={16}/><span><strong>Google OAuth permissions</strong><small>Read account details and authorize video upload scope. Publishing is not enabled in MarkIQ.</small></span></div></div>
+      <div className="integration-account">
         {status?.connected ? <>
-          <p><strong>{status.account_name}</strong></p>
-          <p className="field-hint">Channel ID: {status.external_account_id}</p>
+          <p className="field-hint">Connected account</p><p><strong>{status.account_name || 'YouTube channel'}</strong></p>
+          <p className="field-hint">Channel ID: {status.external_account_id || 'Unavailable'}</p>
           <button className="ghost-dark" type="button" disabled={busy} onClick={disconnect}><Unplug size={15} /> Disconnect YouTube</button>
         </> : <>
           <p className="field-hint">Configuration: {status?.configured ? 'Google OAuth credentials detected.' : 'Google OAuth credentials are not configured on the backend.'}</p>
@@ -65,10 +66,8 @@ export default function Integrations() {
             <Youtube size={16} /> {busy ? 'Connecting…' : 'Connect YouTube'}
           </button>
         </>}
-      </div>
-      <div className="field-hint" style={{ marginTop: 18 }}>
-        Required Google Cloud setup: enable YouTube Data API v3, create a Web application OAuth client, and register the backend callback URI shown in your backend `.env`.
-      </div>
+      </div></>}
+      {!status?.configured && !loading && <p className="integration-help">To enable connection, configure the Google OAuth client and callback URI in the backend environment.</p>}
     </section>
   </>
 }

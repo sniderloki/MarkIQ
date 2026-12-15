@@ -26,7 +26,8 @@ def list_approvals(status: str = "pending", ctx: Context = Depends(get_context),
                       .order_by(ApprovalRequest.created_at.desc())).all()
     return [{"id": a.id, "status": a.status, "comment": a.review_comment, "requested_at": a.created_at, "reviewed_at": a.reviewed_at,
              "campaign": {"id": i.campaign_id, "name": name},
-             "content": {"id": i.id, "title": i.title, "body": i.body, "channel": code, "content_type": i.content_type, "hashtags": i.hashtags, "scheduled_at": i.scheduled_at}}
+             "content": {"id": i.id, "title": i.title, "body": i.body, "channel": code, "content_type": i.content_type,
+                         "hashtags": i.hashtags, "media_urls": i.media_urls or [], "scheduled_at": i.scheduled_at}}
             for a, i, name, code in rows]
 
 

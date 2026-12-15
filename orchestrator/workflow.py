@@ -1,32 +1,24 @@
-"""Runs the four agents in order and stores every step.
-
-Research -> Strategy -> Content -> (human approval) ... later: Optimization on metrics.
-Agents are called through their existing methods; see AGENTS_GUIDE.md for what each
-must return. A step that returns the wrong shape fails with a clear message instead
-of storing fake output.
-"""
+"""Coordinates ordinary marketing services and persists workflow steps."""
 import logging
 import traceback
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from agents.content_agent import ContentAgent
-from agents.optimization_agent import OptimizationAgent
-from agents.research_agent import ResearchAgent
-from agents.strategy_agent import StrategyAgent
-from ai_services.rag_service import RAGService
+from backend.services.content.content_generator import ContentGenerator
+from backend.services.marketing.research_service import ResearchService
+from backend.services.marketing.strategy_service import StrategyService
+from backend.services.analytics.rules_engine import recommendations
 from campaign.approval import request_approval
 from database.connection import SessionLocal
 from database.models import (AgentRun, BusinessProfile, Campaign, CampaignChannel, CampaignMetric, ContentItem,
-                             MarketingChannel, Notification, OptimizationRecommendation, Strategy)
-from ml_engine.analytics import summarize_performance
-from ml_engine.prediction import predict_response
+                             MarketingChannel, Notification, OptimizationRecommendation, Strategy, WorkflowExecution)
+from backend.services.analytics.analytics_service import summarize_performance
 
 log = logging.getLogger("markiq.workflow")
 
 
-class AgentOutputError(RuntimeError):
+class WorkflowOutputError(RuntimeError):
     pass
 
 
@@ -52,7 +44,7 @@ def _run_step(db, campaign, user_id, name, fn, payload):
     try:
         out = fn(payload)
         if not isinstance(out, dict):
-            raise AgentOutputError(f"{name} agent must return a dict, got {type(out).__name__}.")
+            raise WorkflowOutputError(f"{name} service must return a dict, got {type(out).__name__}.")
         run.output_data, run.status = _jsonable(out), "completed"
         return run, out
     except Exception as exc:
@@ -84,8 +76,16 @@ def _notify(db, campaign, user_id, title, message, kind):
 def run_campaign_workflow(campaign_id: int, user_id: int) -> None:
     """Background job: Research -> Strategy -> Content, then send content for approval."""
     db = SessionLocal()
+    execution = None
     try:
         campaign = db.get(Campaign, campaign_id)
+        if not campaign:
+            return
+        execution = WorkflowExecution(organization_id=campaign.organization_id, campaign_id=campaign.id,
+            initiated_by_user_id=user_id, workflow_name="campaign_generation", status="running",
+            current_step="context", started_at=_now())
+        db.add(execution)
+        db.commit()
         channel_rows = db.execute(select(MarketingChannel).join(CampaignChannel, CampaignChannel.channel_id == MarketingChannel.id)
                                   .where(CampaignChannel.campaign_id == campaign.id)).scalars().all()
         channel_by_code = {c.code: c for c in channel_rows}
@@ -98,28 +98,34 @@ def run_campaign_workflow(campaign_id: int, user_id: int) -> None:
                  f"{profile.get('business_name') or 'the business'} in {profile.get('industry') or 'an unspecified industry'}. "
                  f"Audience: {profile.get('target_audience') or 'not set'}. Channels: {', '.join(camp['channels']) or 'not set'}. "
                  f"Details: {camp['description'] or ''}")
-        _, research = _run_step(db, campaign, user_id, "research", lambda q: ResearchAgent().analyze(q["query"]), {"query": query})
+        execution.current_step = "research"
+        db.commit()
+        _, research = _run_step(db, campaign, user_id, "research", lambda q: ResearchService().research(q["business"], q["campaign"]).model_dump(), {"query": query, "business": profile, "campaign": camp})
 
+        execution.current_step = "strategy"
+        db.commit()
         s_in = {"campaign": camp, "business_profile": profile, "research": research}
-        s_run, strategy = _run_step(db, campaign, user_id, "strategy", StrategyAgent().plan, s_in)
+        s_run, strategy = _run_step(db, campaign, user_id, "strategy", lambda p: StrategyService().generate(p).model_dump(), s_in)
         version = (db.scalar(select(Strategy.version).where(Strategy.campaign_id == campaign.id).order_by(Strategy.version.desc())) or 0) + 1
         strat = Strategy(campaign_id=campaign.id, created_by_agent_run_id=s_run.id, version=version, status="draft", strategy_data=_jsonable(strategy))
         db.add(strat)
         db.commit()
 
-        knowledge = RAGService(db, campaign.organization_id).search(f"{camp['name']} {camp['objective'] or ''} {camp['description'] or ''}")
+        knowledge = []
         c_in = {"campaign": camp, "business_profile": profile, "strategy": strategy, "knowledge": knowledge}
 
         def content_fn(brief):
-            out = ContentAgent().draft(brief)
+            out = ContentGenerator().generate(brief).model_dump()
             items = out.get("items") if isinstance(out, dict) else None
             if not items or not isinstance(items, list):
-                raise AgentOutputError("Content agent returned no 'items' list. Implement ContentAgent.draft (see AGENTS_GUIDE.md).")
+                raise WorkflowOutputError("Content generation returned no items.")
             for i, it in enumerate(items):
                 if not isinstance(it, dict) or not str(it.get("body") or "").strip():
-                    raise AgentOutputError(f"Content item {i} needs a non-empty 'body'.")
+                    raise WorkflowOutputError(f"Content item {i} needs a non-empty 'body'.")
             return out
 
+        execution.current_step = "content"
+        db.commit()
         c_run, content = _run_step(db, campaign, user_id, "content", content_fn, c_in)
         created = []
         for it in content["items"]:
@@ -138,10 +144,17 @@ def run_campaign_workflow(campaign_id: int, user_id: int) -> None:
         request_approval(db, campaign, created, user_id)
         _notify(db, campaign, user_id, "Content ready for review", f"{len(created)} item(s) for '{campaign.name}' are waiting for approval.", "approval")
         db.commit()
+        execution.status, execution.current_step, execution.completed_at = "completed", "approval_pending", _now()
+        execution.output_data = {"strategy_id": strat.id, "content_item_ids": [item.id for item in created]}
+        db.commit()
     except Exception as exc:
         db.rollback()
         log.error("Workflow failed for campaign %s: %s\n%s", campaign_id, exc, traceback.format_exc())
         campaign = db.get(Campaign, campaign_id)
+        if execution is not None:
+            execution = db.get(WorkflowExecution, execution.id)
+            execution.status, execution.error_message, execution.completed_at = "failed", str(exc)[:4000], _now()
+            db.commit()
         if campaign:
             campaign.status = "failed"
             _notify(db, campaign, user_id, "Campaign run failed", str(exc)[:500], "error")
@@ -169,22 +182,17 @@ def daily_totals(rows: list[dict]) -> list[dict]:
 
 
 def run_optimization(campaign_id: int, user_id: int) -> None:
-    """Background job: metrics -> Optimization agent -> stored recommendations."""
+    """Background job: recorded metrics -> deterministic rules -> stored recommendations."""
     db = SessionLocal()
     try:
         campaign = db.get(Campaign, campaign_id)
         rows = metric_rows(db, campaign.id)
         daily = daily_totals(rows)
         channels = [r["channel"] for r in rows]
-        payload = {"campaign": campaign_dict(campaign, sorted(set(channels))), "summary": summarize_performance(rows),
-                   "forecast": {"clicks": predict_response(daily, "clicks"), "conversions": predict_response(daily, "conversions")}, "daily": daily}
+        payload = {"campaign": campaign_dict(campaign, sorted(set(channels))), "summary": summarize_performance(rows), "daily": daily}
 
         def opt_fn(p):
-            out = OptimizationAgent().optimize(p)
-            recs = out.get("recommendations") if isinstance(out, dict) else None
-            if not isinstance(recs, list):
-                raise AgentOutputError("Optimization agent returned no 'recommendations' list. Implement OptimizationAgent.optimize (see AGENTS_GUIDE.md).")
-            return out
+            return {"recommendations": recommendations(rows, float(campaign.budget_amount) if campaign.budget_amount is not None else None)}
 
         run, out = _run_step(db, campaign, user_id, "optimization", opt_fn, payload)
         for r in out["recommendations"]:

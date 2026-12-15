@@ -12,13 +12,12 @@ from backend.deps import Context, get_context, get_owned
 from database.connection import get_db
 from database.models import (AgentRun, BusinessProfile, Campaign, CampaignChannel, CampaignExecution, CampaignMetric, ContentItem,
                              MarketingChannel, OptimizationRecommendation, Strategy)
-from ml_engine.analytics import summarize_performance
-from ml_engine.prediction import predict_response
+from backend.services.analytics.analytics_service import summarize_performance
 from orchestrator.workflow import daily_totals, metric_rows, run_campaign_workflow, run_optimization
 from backend.config import UPLOAD_DIR, MAX_UPLOAD_MB
 from backend.schemas.content import ContentCreate, CaptionRequest
 from database.models import PlatformConnection
-from ai_services.ollama_service import OllamaService, OllamaError
+from backend.services.llm.client import LLMClient, LLMError
 
 router = APIRouter(prefix="/api/campaigns", tags=["Campaigns"])
 EDITABLE = {"draft", "failed", "changes_requested"}
@@ -45,6 +44,13 @@ class MetricIn(BaseModel):
     conversions: int = Field(0, ge=0)
     spend: float = Field(0, ge=0)
     revenue: float | None = Field(None, ge=0)
+
+
+class PosterRequest(BaseModel):
+    content_id: int
+    width: int = Field(1080, ge=320, le=2160)
+    height: int = Field(1350, ge=320, le=3840)
+    cta: str = Field("Learn more", max_length=80)
 
 
 def _channels(db, campaign_id):
@@ -117,7 +123,7 @@ def update_campaign(campaign_id: int, data: CampaignIn, ctx: Context = Depends(g
 def delete_campaign(campaign_id: int, ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
     c = get_owned(db, Campaign, campaign_id, ctx.organization.id)
     if c.status == "running":
-        raise HTTPException(409, "Wait for the agents to finish before deleting this campaign.")
+        raise HTTPException(409, "Wait for the campaign workflow to finish before deleting this campaign.")
     db.delete(c)
     db.commit()
 
@@ -128,9 +134,9 @@ def run_campaign(campaign_id: int, bg: BackgroundTasks, ctx: Context = Depends(g
     if c.status not in EDITABLE:
         raise HTTPException(409, f"A campaign that is '{c.status}' can't be run again.")
     if not db.scalar(select(BusinessProfile.id).where(BusinessProfile.organization_id == ctx.organization.id)):
-        raise HTTPException(422, "Set up your business profile first; the Research Agent starts from it.")
+        raise HTTPException(422, "Set up your business profile before starting the campaign workflow.")
     if not _channels(db, c.id):
-        raise HTTPException(422, "Choose at least one channel before running the agents.")
+        raise HTTPException(422, "Choose at least one channel before starting the campaign workflow.")
     c.status = "queued"
     db.commit()
     bg.add_task(run_campaign_workflow, c.id, ctx.user.id)
@@ -172,15 +178,14 @@ def campaign_analytics(campaign_id: int, ctx: Context = Depends(get_context), db
     get_owned(db, Campaign, campaign_id, ctx.organization.id)
     rows = metric_rows(db, campaign_id)
     daily = daily_totals(rows)
-    return {"summary": summarize_performance(rows), "daily": daily,
-            "forecast": {"clicks": predict_response(daily, "clicks"), "conversions": predict_response(daily, "conversions")}}
+    return {"summary": summarize_performance(rows), "daily": daily}
 
 
 @router.post("/{campaign_id}/optimize", status_code=202)
 def optimize(campaign_id: int, bg: BackgroundTasks, ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
     c = get_owned(db, Campaign, campaign_id, ctx.organization.id)
     if not metric_rows(db, c.id):
-        raise HTTPException(422, "Add performance metrics before running the Optimization Agent.")
+        raise HTTPException(422, "Add performance metrics before generating recommendations.")
     bg.add_task(run_optimization, c.id, ctx.user.id)
     return {"id": c.id, "status": "optimization_queued"}
 
@@ -273,6 +278,38 @@ def create_campaign_content(campaign_id: int, data: ContentCreate,
             "status": item.status}
 
 
+@router.post("/{campaign_id}/generate-poster", status_code=201)
+def generate_campaign_poster(campaign_id: int, data: PosterRequest,
+                             ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
+    campaign = get_owned(db, Campaign, campaign_id, ctx.organization.id)
+    item = db.scalar(select(ContentItem).where(ContentItem.id == data.content_id,
+        ContentItem.campaign_id == campaign.id, ContentItem.organization_id == ctx.organization.id))
+    if not item:
+        raise HTTPException(404, "Content item not found.")
+    if item.status != "approved":
+        raise HTTPException(409, "Approve the content before generating a campaign poster.")
+    profile = db.scalar(select(BusinessProfile).where(BusinessProfile.organization_id == ctx.organization.id))
+    guidelines = (profile.brand_guidelines or {}) if profile else {}
+    background = str(guidelines.get("background_color", "#111315"))
+    accent = str(guidelines.get("accent_color", "#FF7548"))
+    if not all(len(color) == 7 and color.startswith("#") and all(c in "0123456789abcdefABCDEF" for c in color[1:]) for color in (background, accent)):
+        raise HTTPException(422, "Brand guideline colors must use #RRGGBB format.")
+    from backend.services.visual_content.poster_generator import generate_poster
+    folder = UPLOAD_DIR / str(ctx.organization.id) / str(campaign.id) / "generated"
+    destination = folder / f"poster-{item.id}-{uuid.uuid4().hex}.png"
+    try:
+        metadata = generate_poster(destination, item.title or campaign.name, item.body, data.cta,
+                                   (data.width, data.height), background, accent)
+    except OSError as exc:
+        raise HTTPException(503, "Poster rendering failed. Check the backend image-rendering dependencies.") from exc
+    asset = {"type": "image", "asset_type": "generated_poster", "filename": destination.name,
+             "url": f"/uploads/{destination.relative_to(UPLOAD_DIR).as_posix()}",
+             "width": metadata["width"], "height": metadata["height"], "version": 1}
+    item.media_urls = list(item.media_urls or []) + [asset]
+    db.commit()
+    return asset
+
+
 @router.post("/{campaign_id}/generate-caption")
 def generate_campaign_caption(campaign_id: int, data: CaptionRequest,
                               ctx: Context = Depends(get_context),
@@ -302,10 +339,17 @@ Content title/topic: {data.title}
 Key points: {data.key_points}
 Call to action: {data.call_to_action or "Use a natural, non-intrusive CTA."}
 """
+    class CaptionOutput(BaseModel):
+        title: str
+        description: str
+        tags: list[str] = []
+        hashtags: list[str] = []
+        call_to_action: str = ""
     try:
-        result = OllamaService().generate_json(
-            prompt, system="You are MarkIQ's careful YouTube copywriter. Never fabricate facts.")
-    except OllamaError as exc:
+        result_model = LLMClient().generate_json(prompt, CaptionOutput,
+            system="You are MarkIQ's careful marketing copywriter. Never fabricate facts.")
+        result = result_model.model_dump()
+    except LLMError as exc:
         raise HTTPException(503, f"Caption generation unavailable: {exc}") from exc
     title = str(result.get("title") or "").strip()
     description = str(result.get("description") or "").strip()

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { apiRequest, clearAccessToken, getAccessToken, saveAccessToken } from '../services/api'
+import { apiRequest, session } from '../services/api'
 
 const AuthContext = createContext(null)
 export function AuthProvider({ children }) {
@@ -9,32 +9,32 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let active = true
-    if (!getAccessToken()) { setLoading(false); return }
+    if (!session.get()?.access_token) { setLoading(false); return }
     apiRequest('/api/auth/me')
       .then(data => { if (active) { setUser(data); setOrganization(data.organization || null) } })
-      .catch(() => clearAccessToken())
+      .catch(() => session.clear())
       .finally(() => active && setLoading(false))
     return () => { active = false }
   }, [])
 
   async function login(credentials, remember = true) {
     const data = await apiRequest('/api/auth/login', {
-      method: 'POST', body: JSON.stringify(credentials),
+      method: 'POST', body: credentials,
     })
-    saveAccessToken(data.access_token, remember)
+    session.set(data, remember)
     setUser(data.user); setOrganization(data.organization)
     return data
   }
   async function register(details) {
     const data = await apiRequest('/api/auth/register', {
-      method: 'POST', body: JSON.stringify(details),
+      method: 'POST', body: details,
     })
-    saveAccessToken(data.access_token, true)
+    session.set(data, true)
     setUser(data.user); setOrganization(data.organization)
     return data
   }
   function logout() {
-    clearAccessToken(); setUser(null); setOrganization(null)
+    session.clear(); setUser(null); setOrganization(null)
   }
   const value = useMemo(() => ({ user, organization, loading, login, register, logout }),
     [user, organization, loading])

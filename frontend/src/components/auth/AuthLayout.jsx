@@ -7,7 +7,7 @@ export default function AuthLayout() {
       <aside className="auth-side">
         <img src={logo} alt="MarkIQ" className="auth-logo" />
         <div>
-          <h2>Four AI agents. One marketing workflow.</h2>
+          <h2>One clear workflow for marketing.</h2>
           <p>Research, strategy, content and optimization, with you approving every step before it goes live.</p>
         </div>
         <div className="auth-bars" aria-hidden="true"><span /><span /><span /><span /></div>

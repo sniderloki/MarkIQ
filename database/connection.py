@@ -19,7 +19,7 @@ class Base(DeclarativeBase):
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-# SQLite is allowed only as a local development fallback.
+# Keep local development convenient while production remains PostgreSQL/Supabase.
 if not DATABASE_URL:
     if os.getenv("APP_ENV", "development") != "development":
         raise RuntimeError(

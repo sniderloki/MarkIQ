@@ -3,24 +3,41 @@ const API_BASE_URL =
 const KEY = 'markiq_session'
 
 export const session = {
-  get: () => { try { return JSON.parse(localStorage.getItem(KEY)) } catch { return null } },
-  set: s => localStorage.setItem(KEY, JSON.stringify(s)),
-  clear: () => localStorage.removeItem(KEY),
+  get: () => { try { return JSON.parse(localStorage.getItem(KEY)) || JSON.parse(sessionStorage.getItem(KEY)) } catch { return null } },
+  set: (value, remember = true) => {
+    const storage = remember ? localStorage : sessionStorage
+    const other = remember ? sessionStorage : localStorage
+    other.removeItem(KEY)
+    storage.setItem(KEY, JSON.stringify(value))
+  },
+  clear: () => { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY) },
 }
 
 export async function apiRequest(path, { body, method, headers, ...options } = {}) {
-  const token = session.get()?.access_token
+  const currentSession = session.get()
+  const token = currentSession?.access_token
+  const organizationId = currentSession?.organization?.id
   const isForm = body instanceof FormData
   let response
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       method: method || (body ? 'POST' : 'GET'),
-      headers: { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
+      headers: {
+        ...(body === undefined || isForm ? {} : { 'Content-Type': 'application/json' }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(organizationId != null ? { 'X-Organization-Id': String(organizationId) } : {}),
+        ...headers,
+      },
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       ...options,
     })
-  } catch {
-    throw new Error('Can’t reach the MarkIQ server. Is the backend running on ' + API_BASE_URL + '?')
+  } catch (cause) {
+    const detail = cause instanceof Error && cause.message ? ` (${cause.message})` : ''
+    const error = new Error(`Network request failed for ${path} at ${API_BASE_URL}${detail}`)
+    error.name = 'ApiNetworkError'
+    error.code = 'NETWORK'
+    error.path = path
+    throw error
   }
   if (response.status === 401 && token) { session.clear(); window.location.assign('/login') }
   if (!response.ok) {
@@ -29,7 +46,10 @@ export async function apiRequest(path, { body, method, headers, ...options } = {
       const data = await response.json()
       msg = Array.isArray(data.detail) ? data.detail.map(d => d.msg).join(', ') : data.detail || msg
     } catch { /* not JSON */ }
-    throw new Error(msg)
+    const error = new Error(msg)
+    error.path = path
+    error.status = response.status
+    throw error
   }
   return response.status === 204 ? null : response.json()
 }

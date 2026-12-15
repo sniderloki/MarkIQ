@@ -8,7 +8,7 @@ import useApi from '../services/useApi'
 const empty = { business_name: '', industry: '', website: '', country: '', location: '', brand_voice: '', description: '', audience: '', goals: '' }
 
 export default function BusinessProfile() {
-  const { data, loading } = useApi('/api/business-profile')
+  const { data, loading, error } = useApi('/api/business-profile')
   const [f, setF] = useState(empty)
   const [state, setState] = useState({ saving: false, saved: false, error: '' })
   useEffect(() => {
@@ -30,9 +30,10 @@ export default function BusinessProfile() {
     } catch (err) { setState({ saving: false, saved: false, error: err.message }) }
   }
 
-  if (loading) return <PageHeader title="Business profile" description="Loading…" />
+  if (loading) return <><PageHeader title="Business profile" description="Set the business context used for campaign research, planning and content." /><div className="panel loading-panel"><span className="spinner"/> Loading business profile…</div></>
   return <>
-    <PageHeader title="Business profile" description="The Research Agent starts from this profile, so the more complete it is, the better your campaigns." />
+    <PageHeader title="Business profile" description="A complete business profile gives campaign research, strategy and content generation useful context." />
+    {error && <p className="banner" role="alert">{error}</p>}
     <form className="panel form-panel" onSubmit={save} noValidate>
       <div className="field-pair">
         <Field id="bn" label="Business name" value={f.business_name} onChange={set('business_name')} />

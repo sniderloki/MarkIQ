@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { apiRequest, session } from '../../services/api'
 import Field, { SubmitButton, isEmail } from '../../components/auth/Field'
+import { useAuth } from '../../context/AuthContext'
 
 export default function Login() {
   const nav = useNavigate()
+  const { login } = useAuth()
   const from = useLocation().state?.from || '/'
   const [form, setForm] = useState({ email: '', password: '', remember: true })
   const [errors, setErrors] = useState({})
@@ -21,7 +22,7 @@ export default function Login() {
     if (Object.keys(errs).length) { setShake(true); setTimeout(() => setShake(false), 400); return }
     setLoading(true)
     try {
-      session.set(await apiRequest('/api/auth/login', { body: { email: form.email, password: form.password } }))
+      await login({ email: form.email, password: form.password }, form.remember)
       nav(from, { replace: true })
     } catch (err) {
       setErrors({ password: err.message }); setLoading(false); setShake(true); setTimeout(() => setShake(false), 400)

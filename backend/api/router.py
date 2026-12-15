@@ -340,7 +340,7 @@ async def upload_knowledge_document(ctx=Depends(ctx_dep), db: Session = Depends(
         file_size_bytes=len(content), processing_status="pending")
     db.add(doc); db.commit(); db.refresh(doc)
     return {"id": doc.id, "filename": doc.filename, "processing_status": doc.processing_status,
-            "message": "Stored securely for indexing. Configure the RAG worker to process embeddings."}
+            "message": "Stored in organization scoped workspace storage."}
 
 
 @router.get("/platform-connections")
@@ -395,44 +395,6 @@ def current_subscription(ctx=Depends(ctx_dep), db: Session = Depends(get_db)):
             "current_period_end": sub.current_period_end}
 
 
-@router.post("/campaigns/{campaign_id}/start-workflow", status_code=202)
-def start_campaign_workflow(campaign_id: int, ctx=Depends(ctx_dep),
-                            db: Session = Depends(get_db)):
-    campaign = _campaign_or_404(db, ctx["organization_id"], campaign_id)
-    active = db.scalar(select(AgentRun).where(
-        AgentRun.campaign_id == campaign.id,
-        AgentRun.status.in_(["queued", "running"])))
-    if active:
-        raise HTTPException(409, "A workflow is already running for this campaign.")
-    # Orchestrator queues the four established agents; their implementations
-    # are intentionally separate and are added in the agent-integration phase.
-    names = ["research", "strategy", "content", "optimization"]
-    runs = [AgentRun(organization_id=ctx["organization_id"],
-        campaign_id=campaign.id, initiated_by_user_id=ctx["user"].id,
-        agent_name=name, status="queued",
-        input_data={"campaign_id": campaign.id, "workflow_stage": name})
-        for name in names]
-    db.add_all(runs)
-    campaign.status = "researching"
-    db.add(AuditLog(organization_id=ctx["organization_id"], user_id=ctx["user"].id,
-        action="campaign.workflow_queued", entity_type="campaign", entity_id=str(campaign.id)))
-    db.commit()
-    return {"campaign_id": campaign.id, "workflow_status": "queued",
-            "orchestrator": "queued", "agent_runs": [
-                {"agent": r.agent_name, "status": r.status} for r in runs],
-            "note": "Agent execution workers are intentionally not implemented yet."}
-
-
-@router.get("/agents")
-def agent_catalog():
-    return [
-        {"name": "research", "display_name": "Research Agent", "purpose": "Market, audience and competitor research"},
-        {"name": "strategy", "display_name": "Strategy Agent", "purpose": "Campaign objectives, positioning and channel strategy"},
-        {"name": "content", "display_name": "Content Agent", "purpose": "Draft campaign content for human approval"},
-        {"name": "optimization", "display_name": "Optimization Agent", "purpose": "Analyze observed performance and recommend improvements"},
-    ]
-
-
 @router.post("/campaigns/{campaign_id}/strategies", status_code=201)
 def save_strategy(campaign_id: int, data: dict, ctx=Depends(ctx_dep),
                   db: Session = Depends(get_db)):
@@ -446,14 +408,7 @@ def save_strategy(campaign_id: int, data: dict, ctx=Depends(ctx_dep),
     return strategy
 
 
-@router.get("/services/ollama")
-async def ollama_health():
-    from ai_services.ollama_service import OllamaService
-    service = OllamaService()
-    try:
-        available = await service.health()
-    except Exception:
-        available = False
-    return {"configured": True, "available": available,
-            "model": service.model,
-            "message": "Ollama reachable." if available else "Ollama is not reachable; agent execution is unavailable."}
+@router.get("/services/llm")
+def llm_health():
+    from backend.config import LLM_API_KEY, LLM_MODEL, LLM_PROVIDER
+    return {"configured": bool(LLM_API_KEY), "provider": LLM_PROVIDER, "model": LLM_MODEL}
