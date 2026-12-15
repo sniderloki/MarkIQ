@@ -304,3 +304,5 @@ html{background:#0e1012}body{background:radial-gradient(ellipse at 80% -20%,rgba
 @media(max-width:600px){.integration-card{padding:16px}.integration-heading{align-items:flex-start;flex-wrap:wrap}.integration-heading>.badge{margin-left:62px}.integration-permissions{grid-template-columns:1fr}}
 @media(max-width:860px){.auth-shell{grid-template-columns:1fr}.auth-side{min-height:175px;padding:20px 24px;gap:12px}.auth-side h2{display:block;font-size:22px;max-width:25ch;margin:12px 0 5px}.auth-side p{display:block;font-size:11px;max-width:52ch}.auth-bars{display:none}}
 .badge.rejected{background:rgba(255,91,73,.15);color:#ff9889;border-color:rgba(255,91,73,.24)}
+.field-box select{width:100%;border:0;background:transparent;color:#f5f3ef;outline:none;font:inherit;cursor:pointer}
+.field-box select option{background:#15171a;color:#f5f3ef}
