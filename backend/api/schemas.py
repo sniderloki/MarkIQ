@@ -10,14 +10,26 @@ class ORMModel(BaseModel):
 class BusinessProfileInput(BaseModel):
     business_name: str = Field(min_length=1, max_length=180)
     industry: str | None = None
+    business_type: str | None = None
+    company_size: str | None = None
+    founded_year: int | None = Field(default=None, ge=1800, le=2100)
     website: str | None = None
+    contact_email: str | None = None
+    contact_phone: str | None = None
     description: str | None = None
+    products_services: str | None = None
+    unique_selling_proposition: str | None = None
     country: str | None = None
     location: str | None = None
     target_audience: dict | None = None
     brand_voice: str | None = None
     brand_guidelines: dict | None = None
     marketing_goals: list[str] | None = None
+    competitors: list[str] | None = None
+    preferred_channels: list[str] | None = None
+    monthly_marketing_budget: float | None = Field(default=None, ge=0)
+    budget_currency: str = Field(default="INR", min_length=3, max_length=3)
+    social_links: dict | None = None
 
 
 class CampaignCreate(BaseModel):

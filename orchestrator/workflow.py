@@ -2,17 +2,21 @@
 import logging
 import traceback
 from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
 
 from sqlalchemy import select
 
 from backend.services.content.content_generator import ContentGenerator
+from backend.services.marketing.document_context import extract_text
 from backend.services.marketing.research_service import ResearchService
 from backend.services.marketing.strategy_service import StrategyService
 from backend.services.analytics.rules_engine import recommendations
 from campaign.approval import request_approval
 from database.connection import SessionLocal
 from database.models import (AgentRun, BusinessProfile, Campaign, CampaignChannel, CampaignMetric, ContentItem,
-                             MarketingChannel, Notification, OptimizationRecommendation, Strategy, WorkflowExecution)
+                             KnowledgeDocument, MarketingChannel, Notification, OptimizationRecommendation, Strategy,
+                             WorkflowExecution)
 from backend.services.analytics.analytics_service import summarize_performance
 
 log = logging.getLogger("markiq.workflow")
@@ -29,6 +33,8 @@ def _now():
 def _jsonable(v):
     if isinstance(v, datetime):
         return v.isoformat()
+    if isinstance(v, Decimal):
+        return float(v)
     if isinstance(v, dict):
         return {k: _jsonable(x) for k, x in v.items()}
     if isinstance(v, list):
@@ -58,8 +64,40 @@ def _run_step(db, campaign, user_id, name, fn, payload):
 def _profile_dict(p: BusinessProfile | None) -> dict:
     if not p:
         return {}
-    return {k: getattr(p, k) for k in ("business_name", "industry", "website", "description", "country", "location",
-                                        "target_audience", "brand_voice", "brand_guidelines", "marketing_goals")}
+    fields = (
+        "business_name", "industry", "business_type", "company_size", "founded_year",
+        "website", "contact_email", "contact_phone", "description", "products_services",
+        "unique_selling_proposition", "country", "location", "target_audience",
+        "brand_voice", "brand_guidelines", "marketing_goals", "competitors",
+        "preferred_channels", "monthly_marketing_budget", "budget_currency", "social_links",
+    )
+    data = {k: getattr(p, k) for k in fields}
+    if data.get("monthly_marketing_budget") is not None:
+        data["monthly_marketing_budget"] = float(data["monthly_marketing_budget"])
+    return data
+
+
+def _load_knowledge(db, organization_id: int, limit: int = 5, max_chars: int = 1500) -> list[dict]:
+    docs = db.scalars(
+        select(KnowledgeDocument)
+        .where(
+            KnowledgeDocument.organization_id == organization_id,
+            KnowledgeDocument.processing_status == "ready",
+        )
+        .order_by(KnowledgeDocument.created_at.desc())
+        .limit(limit)
+    ).all()
+    items = []
+    for doc in docs:
+        if not doc.storage_path:
+            continue
+        try:
+            text = extract_text(Path(doc.storage_path)).strip()
+        except (OSError, ValueError):
+            continue
+        if text:
+            items.append({"filename": doc.filename, "excerpt": text[:max_chars]})
+    return items
 
 
 def campaign_dict(c: Campaign, channels: list[str]) -> dict:
@@ -111,7 +149,7 @@ def run_campaign_workflow(campaign_id: int, user_id: int) -> None:
         db.add(strat)
         db.commit()
 
-        knowledge = []
+        knowledge = _load_knowledge(db, campaign.organization_id)
         c_in = {"campaign": camp, "business_profile": profile, "strategy": strategy, "knowledge": knowledge}
 
         def content_fn(brief):
