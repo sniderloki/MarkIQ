@@ -74,7 +74,7 @@ export function CampaignWorkflow({ workflow, campaign, loading, error }) {
         return <div className="workflow-step-wrap" key={stage.key}>
           {stage.href ? <Link className={`workflow-step ${state}`} to={stage.href} aria-label={`${stage.label}: ${state}`}>{content}</Link>
             : <div className={`workflow-step ${state}`} aria-label={`${stage.label}: publishing unavailable`}>{content}</div>}
-          {index < stages.length - 1 && <ArrowRight className="workflow-connector" size={18} aria-hidden="true" />}
+          
         </div>
       })}
     </div>
