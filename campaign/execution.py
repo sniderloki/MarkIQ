@@ -21,7 +21,8 @@ def queue_content(db: Session, campaign: Campaign, item: ContentItem) -> Campaig
         cc = db.scalar(select(CampaignChannel).where(CampaignChannel.campaign_id == campaign.id, CampaignChannel.channel_id == item.channel_id))
         code = db.get(MarketingChannel, item.channel_id).code
         if db.scalar(select(PlatformConnection).where(PlatformConnection.organization_id == campaign.organization_id,
-                                                      PlatformConnection.platform == code, PlatformConnection.status == "active")):
+                                                      PlatformConnection.platform == code,
+                                                      PlatformConnection.status.in_(("connected", "active")))):
             status = "queued"
     ex = CampaignExecution(campaign_id=campaign.id, content_item_id=item.id, campaign_channel_id=cc.id if cc else None,
                            status=status, scheduled_at=item.scheduled_at, idempotency_key=key)

@@ -8,7 +8,6 @@ DEFAULT_CHANNELS = [
     ("linkedin", "LinkedIn"),
     ("youtube", "YouTube"),
     ("x", "X"),
-    ("tiktok", "TikTok"),
 ]
 
 

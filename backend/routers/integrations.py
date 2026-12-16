@@ -20,6 +20,9 @@ from googleapiclient.discovery import build
 from backend import config
 from backend.deps import Context, get_context, get_owned
 from backend.services.token_vault import encrypt_secret, decrypt_secret
+from backend.services.integrations.providers import (
+    get_provider, list_providers as all_providers, missing_configuration,
+)
 from database.connection import get_db
 from database.models import MarketingChannel, PlatformConnection, AuditLog
 
@@ -40,13 +43,7 @@ def out(p):
 
 
 def _oauth_ready():
-    missing = [name for name, value in {
-        "YOUTUBE_CLIENT_ID": config.YOUTUBE_CLIENT_ID,
-        "YOUTUBE_CLIENT_SECRET": config.YOUTUBE_CLIENT_SECRET,
-        "YOUTUBE_TOKEN_ENCRYPTION_KEY": config.YOUTUBE_TOKEN_ENCRYPTION_KEY,
-        "JWT_SECRET_KEY": config.JWT_SECRET_KEY,
-    }.items() if not value]
-    return missing
+    return missing_configuration(get_provider("youtube"))
 
 
 def _state_serializer():
@@ -87,13 +84,42 @@ def _callback_redirect(state: str | None, result: str, reason: str | None = None
     params = {"youtube": result}
     if reason:
         params["reason"] = reason
-    return RedirectResponse(f"{frontend}/integrations?{urlencode(params)}")
+    return RedirectResponse(f"{frontend}/business/integrations?{urlencode(params)}")
 
 
 @router.get("")
 def list_connections(ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
     return [out(p) for p in db.scalars(select(PlatformConnection).where(
         PlatformConnection.organization_id == ctx.organization.id))]
+
+
+@router.get("/providers")
+def provider_catalog(ctx: Context = Depends(get_context), db: Session = Depends(get_db)):
+    connected = {}
+    for connection in db.scalars(select(PlatformConnection).where(
+        PlatformConnection.organization_id == ctx.organization.id,
+        PlatformConnection.status.in_(("connected", "active")),
+    ).order_by(PlatformConnection.id.desc())):
+        connected.setdefault(connection.platform, connection)
+    result = []
+    for provider in all_providers():
+        missing = missing_configuration(provider)
+        connection = connected.get(provider.platform)
+        result.append({
+            "platform": provider.platform,
+            "name": provider.name,
+            "description": provider.description,
+            "configured": not missing,
+            "missing_configuration": missing,
+            "connected": bool(connection),
+            "connection_id": connection.id if connection else None,
+            "account_name": connection.account_name if connection else None,
+            "external_account_id": connection.external_account_id if connection else None,
+            "supports_publish": provider.supports_publish,
+            "supports_metrics": provider.supports_metrics,
+            "oauth_implemented": provider.oauth_implemented,
+        })
+    return result
 
 
 @router.get("/youtube/status")
@@ -202,6 +228,22 @@ def youtube_disconnect(ctx: Context = Depends(get_context), db: Session = Depend
         db.delete(row)
     db.commit()
     return None
+
+
+@router.get("/{platform}/connect")
+def provider_connect(platform: str, ctx: Context = Depends(get_context)):
+    provider = get_provider(platform)
+    if not provider:
+        raise HTTPException(404, f"Unknown integration platform '{platform}'.")
+    missing = missing_configuration(provider)
+    if missing:
+        raise HTTPException(503, "Configure these backend environment variables first: " + ", ".join(missing))
+    if not provider.oauth_implemented:
+        raise HTTPException(
+            501,
+            f"Direct OAuth connect for {provider.name} is not enabled yet. Add credentials and a provider adapter before connecting.",
+        )
+    raise HTTPException(501, f"Use the dedicated {provider.name} connection endpoint.")
 
 
 @router.post("", status_code=201)

@@ -271,6 +271,22 @@ class PlatformConnection(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
 
 
+class WorkspaceAsset(TimestampMixin, Base):
+    __tablename__ = "workspace_assets"
+    __table_args__ = (Index("ix_workspace_asset_org_type", "organization_id", "asset_type"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    uploaded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    asset_type: Mapped[str] = mapped_column(String(40), nullable=False, default="media", server_default="media")
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_path: Mapped[str] = mapped_column(String(1000), nullable=False)
+    storage_backend: Mapped[str] = mapped_column(String(30), nullable=False, default="local", server_default="local")
+    mime_type: Mapped[str | None] = mapped_column(String(120))
+    size_bytes: Mapped[int | None] = mapped_column(Integer)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+
+
 class Notification(TimestampMixin, Base):
     __tablename__ = "notifications"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

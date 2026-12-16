@@ -1,20 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
-import { Bell, ChevronDown, Command, LogOut, Megaphone, Menu, Search, Settings2, X } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { Bell, ChevronDown, Command, LogOut, Megaphone, Menu, Search, X } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import useApi from '../../services/useApi'
 import { apiRequest } from '../../services/api'
 
-const titles = {
-  '/': 'Dashboard', '/business': 'Business Profile', '/campaigns': 'Campaigns',
-  '/calendar': 'Content Calendar', '/agents': 'Marketing Intelligence', '/approvals': 'Approvals',
-  '/analytics': 'Analytics & Reports', '/knowledge': 'Brand Guidelines & Assets',
-  '/integrations': 'Integrations', '/settings': 'Settings',
+const breadcrumbs = {
+  '/': ['Dashboard'],
+  '/business': ['Business profile', 'Business details'],
+  '/business/guidelines': ['Business profile', 'Brand guidelines & assets'],
+  '/business/integrations': ['Business profile', 'Integrations & URLs'],
+  '/campaigns': ['Content studio', 'Campaigns'],
+  '/calendar': ['Content studio', 'Content calendar'],
+  '/approvals': ['Content studio', 'Approvals'],
+  '/agents': ['Content studio', 'Workflow status'],
+  '/analytics': ['Analytics & reports'],
+  '/settings': ['Settings'],
 }
 
 export default function Topbar({ onMenuClick }) {
   const { pathname } = useLocation()
-  const { user, organization, logout } = useAuth()
+  const { user, logout } = useAuth()
   const nav = useNavigate()
   const notifications = useApi('/api/notifications')
   const [query, setQuery] = useState('')
@@ -29,6 +35,7 @@ export default function Topbar({ onMenuClick }) {
   const accountRef = useRef(null)
   const initial = (user?.full_name || user?.name || 'U').trim()[0].toUpperCase()
   const unread = (notifications.data || []).filter(n => !n.is_read).length
+  const trail = breadcrumbs[pathname] || ['MarkIQ']
 
   useEffect(() => {
     const outside = event => {
@@ -59,14 +66,19 @@ export default function Topbar({ onMenuClick }) {
   }
 
   return <header className="topbar">
-    <div className="topbar-context">
+    <nav className="topbar-context" aria-label="Breadcrumb">
       <button type="button" className="mobile-menu-button" onClick={onMenuClick} aria-label="Open navigation"><Menu size={20} /></button>
-      <span>Workspace</span><span className="topbar-divider">/</span><strong>{titles[pathname] || 'MarkIQ'}</strong>
-      <div className="workspace-select" title="Current authenticated workspace"><span>{organization?.name || 'Workspace'}</span><ChevronDown size={15} /></div>
-    </div>
+      <span>Workspace</span>
+      {trail.map((segment, index) => (
+        <Fragment key={segment}>
+          <span className="topbar-divider" aria-hidden="true">/</span>
+          {index === trail.length - 1 ? <strong>{segment}</strong> : <span>{segment}</span>}
+        </Fragment>
+      ))}
+    </nav>
     <div className="topbar-actions">
       <div className={`global-search ${searchOpen ? 'focused' : ''}`} ref={searchRef}>
-        <Search size={17} /><input value={query} onFocus={() => setSearchOpen(true)} onChange={event => setQuery(event.target.value)} placeholder="Search campaigns, content, or insights..." aria-label="Search campaigns" />
+        <Search size={17} /><input id="global-search" name="q" autoComplete="off" value={query} onFocus={() => setSearchOpen(true)} onChange={event => setQuery(event.target.value)} placeholder="Search campaigns, content, or insights..." aria-label="Search campaigns" />
         {query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery('')}><X size={14} /></button>}
         {!query && <kbd><Command size={11} /> K</kbd>}
         {searchOpen && <div className="search-results">
@@ -83,11 +95,10 @@ export default function Topbar({ onMenuClick }) {
         </div>}
       </div>
       <div className="topbar-popover-anchor" ref={accountRef}>
-        <button type="button" className="account-trigger" aria-haspopup="menu" aria-expanded={accountOpen} onClick={() => { setAccountOpen(value => !value); setNoticeOpen(false) }} title={user?.email}>
+        <button type="button" className="account-trigger" aria-haspopup="menu" aria-expanded={accountOpen} aria-label="Account menu" onClick={() => { setAccountOpen(value => !value); setNoticeOpen(false) }}>
           <span className="user-avatar">{initial}</span><ChevronDown size={15} />
         </button>
         {accountOpen && <div className="topbar-popover account-popover" role="menu"><div className="account-summary"><strong>{user?.full_name || user?.name || 'Account'}</strong><small>{user?.email}</small></div>
-          <Link role="menuitem" to="/settings"><Settings2 size={16} />Settings</Link>
           <button role="menuitem" onClick={() => { logout(); nav('/login') }}><LogOut size={16} />Sign out</button>
         </div>}
       </div>

@@ -33,10 +33,14 @@ export function AuthProvider({ children }) {
     setUser(data.user); setOrganization(data.organization)
     return data
   }
+  function switchWorkspace(nextOrganization) {
+    session.updateOrganization(nextOrganization)
+    setOrganization(nextOrganization)
+  }
   function logout() {
     session.clear(); setUser(null); setOrganization(null)
   }
-  const value = useMemo(() => ({ user, organization, loading, login, register, logout }),
+  const value = useMemo(() => ({ user, organization, loading, login, register, logout, switchWorkspace }),
     [user, organization, loading])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
