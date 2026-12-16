@@ -78,7 +78,7 @@ export default function Topbar({ onMenuClick }) {
     </nav>
     <div className="topbar-actions">
       <div className={`global-search ${searchOpen ? 'focused' : ''}`} ref={searchRef}>
-        <Search size={17} /><input value={query} onFocus={() => setSearchOpen(true)} onChange={event => setQuery(event.target.value)} placeholder="Search campaigns, content, or insights..." aria-label="Search campaigns" />
+        <Search size={17} /><input id="global-search" name="q" autoComplete="off" value={query} onFocus={() => setSearchOpen(true)} onChange={event => setQuery(event.target.value)} placeholder="Search campaigns, content, or insights..." aria-label="Search campaigns" />
         {query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery('')}><X size={14} /></button>}
         {!query && <kbd><Command size={11} /> K</kbd>}
         {searchOpen && <div className="search-results">

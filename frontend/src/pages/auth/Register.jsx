@@ -136,7 +136,7 @@ export default function Register() {
           <Field id="password" label="Password *" type="password" autoComplete="new-password" value={form.password} onChange={set('password')} error={errors.password}>
             {form.password && <div className="meter" data-score={score}><span /><span /><span /><span /><small>{labels[score]}</small></div>}
           </Field>
-          <label className={`check ${errors.terms ? 'check-error' : ''}`}><input type="checkbox" checked={form.terms} onChange={set('terms')} /><span />I agree to the Terms and Privacy Policy</label>
+          <label className={`check ${errors.terms ? 'check-error' : ''}`} htmlFor="register-terms"><input id="register-terms" name="terms" type="checkbox" checked={form.terms} onChange={set('terms')} /><span />I agree to the Terms and Privacy Policy</label>
           {errors.terms && <span className="field-error" role="alert">{errors.terms}</span>}
           <SubmitButton loading={false}>Continue to business details</SubmitButton>
         </>

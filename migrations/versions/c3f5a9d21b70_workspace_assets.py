@@ -1,4 +1,4 @@
-"""workspace_brand_assets and tiktok channel
+"""workspace_brand_assets
 
 Revision ID: c3f5a9d21b70
 Revises: b92d4e8f1c30
@@ -31,12 +31,6 @@ def upgrade():
     )
     op.create_index("ix_workspace_assets_organization_id", "workspace_assets", ["organization_id"])
     op.create_index("ix_workspace_asset_org_type", "workspace_assets", ["organization_id", "asset_type"])
-
-    channels = sa.table("marketing_channels", sa.column("code", sa.String), sa.column("display_name", sa.String), sa.column("is_supported", sa.Boolean))
-    conn = op.get_bind()
-    existing = {r[0] for r in conn.execute(sa.text("SELECT code FROM marketing_channels"))}
-    if "tiktok" not in existing:
-        op.bulk_insert(channels, [{"code": "tiktok", "display_name": "TikTok", "is_supported": True}])
 
 
 def downgrade():

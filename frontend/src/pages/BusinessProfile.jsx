@@ -19,7 +19,6 @@ const CHANNELS = [
   { code: 'linkedin', label: 'LinkedIn' },
   { code: 'x', label: 'X' },
   { code: 'facebook', label: 'Facebook' },
-  { code: 'tiktok', label: 'TikTok' },
 ]
 
 const SECTION_META = {
@@ -328,6 +327,7 @@ function CoreDetailsForm() {
             />
             <input
               id="budget"
+              name="monthly_marketing_budget"
               type="number"
               min="0"
               step="0.01"
@@ -373,6 +373,8 @@ function CoreDetailsForm() {
           <div className="goal-custom-row">
             <div className="field-box">
               <input
+                id="custom-goal"
+                name="custom_goal"
                 type="text"
                 aria-label="Add custom marketing goal"
                 value={customGoal}

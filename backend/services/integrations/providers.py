@@ -49,12 +49,6 @@ PROVIDERS: tuple[Provider, ...] = (
         description="Provider scaffolding only. Direct OAuth publishing is not enabled yet.",
         config_vars=("X_CLIENT_ID", "X_CLIENT_SECRET"),
     ),
-    Provider(
-        platform="tiktok",
-        name="TikTok",
-        description="Provider scaffolding only. Direct OAuth publishing is not enabled yet.",
-        config_vars=("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"),
-    ),
 )
 
 _BY_PLATFORM = {provider.platform: provider for provider in PROVIDERS}

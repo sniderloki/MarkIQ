@@ -2,7 +2,7 @@
 
 ## 1. Architecture & Tech Stack
 - **Frontend**: React 18, React Router DOM v6, Lucide React icons, Vite 6, custom CSS design tokens in `frontend/src/styles/global.css`.
-- **Backend (Existing Contracts)**: FastAPI + SQLAlchemy + Pydantic (`backend/routers/*.py`). Existing REST contracts are preserved; schema changes are additive only (Alembic revision `c3f5a9d21b70` adds `workspace_assets` and seeds `tiktok`).
+- **Backend (Existing Contracts)**: FastAPI + SQLAlchemy + Pydantic (`backend/routers/*.py`). Existing REST contracts are preserved; schema changes are additive only (Alembic revision `c3f5a9d21b70` adds `workspace_assets`).
 
 ## 2. API Compatibility & Data Flow
 1. **Brand Guidelines & Social Links Consolidation**:
@@ -46,7 +46,7 @@
    - **Unified storage**: `backend/services/storage.py` reads Supabase settings from `backend.config` dynamically and adds `read_bytes`, `delete_object`, `ensure_local`, and legacy absolute-path normalization. Campaign uploads, posters, videos, knowledge docs, and workspace assets persist via `save_bytes`; exports derive `download_url` from legacy `/uploads/...` URLs; frontend `resolveAssetUrl` preserves absolute signed URLs.
    - **Video rendering**: `POST /api/content/{id}/generate-video` is wired to Campaigns UI for approved content with profile/duration/CTA options; `imageio-ffmpeg` is added to requirements and missing FFmpeg returns `503`.
    - **Documents & workspace assets**: `document_context.extract_text_from_bytes` supports TXT/MD/CSV/JSON/PDF (`pypdf`)/DOCX (`python-docx`); `GET/POST /api/assets` and `DELETE /api/assets/{id}` manage org-scoped `logo`/`media` images with Pillow validation; poster generation passes the latest workspace logo to `generate_poster`.
-   - **Provider framework**: `GET /api/integrations/providers` reports configuration/capabilities/connection state for YouTube, Instagram, Facebook, LinkedIn, X, TikTok; `GET /api/integrations/{platform}/connect` returns 404 unknown, 503 missing env vars, 501 configured-but-unimplemented. YouTube remains the only live publisher.
+   - **Provider framework**: `GET /api/integrations/providers` reports configuration/capabilities/connection state for YouTube, Instagram, Facebook, LinkedIn, X; `GET /api/integrations/{platform}/connect` returns 404 unknown, 503 missing env vars, 501 configured-but-unimplemented. YouTube remains the only live publisher.
    - **YouTube metric sync**: `POST /api/campaigns/{campaign_id}/metrics/sync` validates published executions (`422` none), YouTube connection (`409` missing), calls `videos.list(part="statistics")`, maps `viewCount` to impressions/reach and `likeCount + commentCount` to engagements, upserts today's UTC `CampaignMetric` preserving other fields, audits `metrics.synced`, and returns `{ synced_videos, metric_date, channels }`. Analytics UI adds campaign selector + Sync YouTube metrics button.
 
 ## 3. Design System Tokens & CSS Rules

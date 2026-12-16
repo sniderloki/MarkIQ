@@ -1,13 +1,13 @@
 import logo from '../../assets/markiq-logo.png'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
+import { useWorkspace } from '../../context/WorkspaceContext'
 import { apiRequest } from '../../services/api'
-import useApi from '../../services/useApi'
 import {
   BarChart3, Building2, CalendarDays, CheckCircle2, ChevronDown,
   ChevronRight, Clapperboard, LayoutDashboard,
-  Megaphone, Palette, Plug, Sparkles, Store,
+  Megaphone, Palette, Plug, Store, Workflow,
 } from 'lucide-react'
 
 const navigation = [
@@ -23,7 +23,7 @@ const groups = [
     { label: 'Campaigns', icon: Megaphone, to: '/campaigns' },
     { label: 'Content calendar', icon: CalendarDays, to: '/calendar' },
     { label: 'Approvals', icon: CheckCircle2, to: '/approvals' },
-    { label: 'Workflow status', icon: Sparkles, to: '/agents' },
+    { label: 'Workflow status', icon: Workflow, to: '/agents' },
   ] },
 ]
 const finalLinks = [
@@ -39,26 +39,34 @@ function capitalizeWord(value, fallback) {
 export default function Sidebar({ mobileOpen = false, onNavigate = () => {} }) {
   const location = useLocation()
   const { organization, switchWorkspace } = useAuth()
-  const settings = useApi('/api/settings')
-  const workspaces = useApi('/api/workspaces')
+  const { settings, workspaces } = useWorkspace()
   const [expanded, setExpanded] = useState({ 'Business profile': true, 'Content studio': true })
   const [wsOpen, setWsOpen] = useState(false)
   const [wsBusy, setWsBusy] = useState(false)
+  const [creatingWs, setCreatingWs] = useState(false)
+  const [newWsName, setNewWsName] = useState('')
+  const [wsError, setWsError] = useState('')
+  const wsRef = useRef(null)
 
   function activateWorkspace(workspace) {
     switchWorkspace(workspace)
     window.location.reload()
   }
 
-  async function createWorkspace() {
-    const name = window.prompt('Name your new workspace')
-    if (!name || name.trim().length < 2) return
+  async function createWorkspace(event) {
+    event.preventDefault()
+    const trimmed = newWsName.trim()
+    if (trimmed.length < 2) {
+      setWsError('Enter at least 2 characters.')
+      return
+    }
     setWsBusy(true)
+    setWsError('')
     try {
-      const created = await apiRequest('/api/workspaces', { body: { name: name.trim() } })
+      const created = await apiRequest('/api/workspaces', { body: { name: trimmed } })
       activateWorkspace(created)
     } catch (e) {
-      window.alert(e.message)
+      setWsError(e.message)
       setWsBusy(false)
     }
   }
@@ -70,7 +78,23 @@ export default function Sidebar({ mobileOpen = false, onNavigate = () => {} }) {
       'Content studio': ['/campaigns', '/calendar', '/approvals', '/agents'].includes(location.pathname) || current['Content studio'],
     }))
     setWsOpen(false)
+    setCreatingWs(false)
+    setWsError('')
   }, [location.pathname])
+
+  useEffect(() => {
+    if (!wsOpen) return undefined
+    const onKeyDown = event => { if (event.key === 'Escape') { setWsOpen(false); setCreatingWs(false); setWsError('') } }
+    const onPointerDown = event => {
+      if (wsRef.current && !wsRef.current.contains(event.target)) { setWsOpen(false); setCreatingWs(false); setWsError('') }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [wsOpen])
 
   const org = settings.data?.organization?.name || organization?.name || 'Workspace'
   const role = capitalizeWord(settings.data?.role, 'Member')
@@ -82,7 +106,7 @@ export default function Sidebar({ mobileOpen = false, onNavigate = () => {} }) {
     <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
       <Link to="/" className="brand" onClick={onNavigate}><img src={logo} alt="MarkIQ" /><span>Marketing Automation Platform</span></Link>
 
-      <div className="sidebar-workspace-wrap">
+      <div className="sidebar-workspace-wrap" ref={wsRef}>
         <button
           type="button"
           className="sidebar-workspace"
@@ -114,9 +138,34 @@ export default function Sidebar({ mobileOpen = false, onNavigate = () => {} }) {
                 <small>{workspace.role === 'owner' ? 'Owner' : 'Member'}</small>
               </button>
             ))}
-            <button type="button" className="sidebar-workspace-option new" disabled={wsBusy} onClick={createWorkspace}>
-              <span>+ New workspace</span>
-            </button>
+            {creatingWs ? (
+              <form className="sidebar-workspace-create" onSubmit={createWorkspace}>
+                <input
+                  id="new-workspace-name"
+                  name="workspace_name"
+                  type="text"
+                  autoComplete="organization"
+                  placeholder="Workspace name…"
+                  value={newWsName}
+                  onChange={e => { setNewWsName(e.target.value); setWsError('') }}
+                  disabled={wsBusy}
+                  autoFocus
+                />
+                {wsError && <small className="field-error" role="alert">{wsError}</small>}
+                <div className="sidebar-workspace-create-actions">
+                  <button type="submit" className="primary-button" disabled={wsBusy}>
+                    {wsBusy ? 'Creating…' : 'Create'}
+                  </button>
+                  <button type="button" className="ghost-dark" disabled={wsBusy} onClick={() => { setCreatingWs(false); setNewWsName(''); setWsError('') }}>
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button type="button" className="sidebar-workspace-option new" disabled={wsBusy} onClick={() => { setCreatingWs(true); setWsError('') }}>
+                <span>+ New workspace</span>
+              </button>
+            )}
             <Link to="/settings" onClick={() => { setWsOpen(false); onNavigate() }}>Manage workspace settings</Link>
           </div>
         )}

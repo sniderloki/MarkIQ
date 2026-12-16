@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { BarChart3, Bot, Image, Megaphone, Search, Send, ShieldCheck, Sparkles, Target } from 'lucide-react'
+import { BarChart3, Bot, Image, Megaphone, Search, Send, ShieldCheck, Target, Workflow } from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
 import useApi from '../services/useApi'
 
@@ -28,7 +28,7 @@ export default function Agents() {
     {data && <>
       <section className="intelligence-hero panel">
         <div className="intelligence-copy">
-          <span className="feature-icon"><Sparkles size={20} /></span>
+          <span className="feature-icon"><Workflow size={20} /></span>
           <p className="eyebrow">Connected 5-stage pipeline</p>
           <h2>Turn business context into reviewed campaign content.</h2>
           <p>Campaign workflows bring research, strategy, and content drafting together, then route drafts through approval before scheduling.</p>

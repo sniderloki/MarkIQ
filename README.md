@@ -11,7 +11,7 @@ MarkIQ is a React + FastAPI marketing workspace backed by SQLAlchemy and Postgre
 - `backend/services/analytics/`: deterministic metric formulas and rules based recommendations.
 - `backend/services/visual_content/`: Pillow template poster generator (with workspace logo support), shared poster asset helper, and Pillow + FFmpeg video renderer.
 - `backend/services/storage.py`: unified storage layer for local `UPLOAD_DIR` and private Supabase Storage with signed URLs, read/delete, and local materialization for publishing/rendering.
-- `backend/services/integrations/providers.py`: provider registry and capability/configuration metadata for YouTube, Instagram, Facebook, LinkedIn, X, and TikTok.
+- `backend/services/integrations/providers.py`: provider registry and capability/configuration metadata for YouTube, Instagram, Facebook, LinkedIn, and X.
 - `database/` and `migrations/`: SQLAlchemy schema and additive Alembic history. Historical agent-run rows remain for data compatibility.
 - `campaign/`: campaign approval and execution queue behavior.
 
@@ -53,7 +53,7 @@ Poster rendering uses Pillow templates and the latest uploaded workspace logo fr
 
 ## Data and migrations
 
-Migrations are additive and preserve existing accounts, campaigns, agent run history, strategies, approvals and integration records. The latest migration adds `workspace_assets` and seeds the `tiktok` marketing channel. `workflow_executions` was added for future first-class execution tracking; current workflow step history continues in the legacy `agent_runs` table pending a fully compatible data migration. Review migration SQL against a staging Supabase database before production rollout.
+Migrations are additive and preserve existing accounts, campaigns, agent run history, strategies, approvals and integration records. The latest migration adds `workspace_assets`. `workflow_executions` was added for future first-class execution tracking; current workflow step history continues in the legacy `agent_runs` table pending a fully compatible data migration. Review migration SQL against a staging Supabase database before production rollout.
 
 ## Verification
 

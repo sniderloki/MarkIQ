@@ -36,7 +36,7 @@ export default function Login() {
       <Field id="email" label="Email" type="email" autoComplete="email" value={form.email} onChange={set('email')} error={errors.email} autoFocus />
       <Field id="password" label="Password" type="password" autoComplete="current-password" value={form.password} onChange={set('password')} error={errors.password} />
       <div className="auth-row">
-        <label className="check"><input type="checkbox" checked={form.remember} onChange={set('remember')} /><span />Keep me signed in</label>
+        <label className="check" htmlFor="login-remember"><input id="login-remember" name="remember" type="checkbox" checked={form.remember} onChange={set('remember')} /><span />Keep me signed in</label>
         <Link to="/forgot-password">Forgot password?</Link>
       </div>
       <SubmitButton loading={loading}>Sign in</SubmitButton>

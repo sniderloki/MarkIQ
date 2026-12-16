@@ -25,7 +25,10 @@
   - `frontend/src/pages/Analytics.jsx`
   - `frontend/src/pages/Approvals.jsx`
   - `frontend/src/pages/Settings.jsx`
-  - `frontend/src/services/api.js`, `frontend/src/context/AuthContext.jsx`
+  - `frontend/src/context/AuthContext.jsx`, `frontend/src/context/WorkspaceContext.jsx` (new)
+  - `frontend/src/main.jsx`, `frontend/src/components/layout/AppLayout.jsx`, `frontend/src/components/layout/Topbar.jsx`, `frontend/src/components/auth/Field.jsx`
+  - `frontend/src/pages/auth/Login.jsx`, `frontend/src/pages/auth/Register.jsx`
+  - `frontend/tests/ui-contracts.test.mjs` (new)
   - `backend/routers/approvals.py`, `backend/routers/content.py`, `backend/routers/campaigns.py`
   - `backend/routers/workspace.py`, `backend/routers/workspaces.py` (new), `backend/main.py`
   - `backend/schemas/content.py`
@@ -50,3 +53,5 @@
   - Added `PATCH /api/settings/plan` (owner-only local plan stub) wired into Settings plan cards.
   - Added `backend/routers/workspaces.py`: workspace list/create and owner-only member add/role/remove by email, with audit logs and notifications; Sidebar lists/switches/creates workspaces via stored session organization.
   - Verification: `python -m unittest discover -s tests -v` (31 tests) passed; `python -m compileall backend campaign database` passed; `frontend` `npm run build` passed.
+  - E2E Smoke Test & Audit Fixes (`2026-12-16`): Ran local backend (`127.0.0.1:8001`, SQLite `markiq_dev.db`) + frontend (`127.0.0.1:5174`), `45/45` backend tests, `5/5` TDD UI contract tests (`frontend/tests/ui-contracts.test.mjs`), `vite build`, and live Chrome e2e verification (`0` console errors, `0` React Router future-flag warnings, `0` `id`/`name` input issues).
+  - Implemented `WorkspaceProvider` (`WorkspaceContext.jsx`) sharing `/api/settings` and `/api/workspaces` across `Sidebar.jsx` and `Settings.jsx`; replaced `window.prompt` in `Sidebar.jsx` with inline workspace creation + `Escape`/outside-click dismissal; wired `Workspace members` CRUD UI (`GET/POST/PATCH/DELETE /api/workspaces/members*`) into `Settings.jsx`; added React Router v7 future flags (`main.jsx`) and input `id`/`name`/`autoComplete` attributes.

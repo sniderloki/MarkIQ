@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Building2, Check, LockKeyhole, Save, Settings2, Sparkles, UserRound } from 'lucide-react'
+import { Building2, Check, LockKeyhole, Save, Settings2, Sparkles, Trash2, UserPlus, UserRound, Users } from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
 import Field, { SubmitButton } from '../components/auth/Field'
+import CustomSelect from '../components/ui/CustomSelect'
+import { useWorkspace } from '../context/WorkspaceContext'
 import { apiRequest } from '../services/api'
 import useApi from '../services/useApi'
 
@@ -17,9 +19,16 @@ const PLAN_TIERS = [
   { id: 'Scale', label: 'Scale', desc: 'Priority AI workflows · Custom brand asset kits' },
 ]
 
+const MEMBER_ROLES = [
+  { value: 'member', label: 'Member' },
+  { value: 'admin', label: 'Admin' },
+]
+
 export default function Settings() {
-  const { data, loading, error, reload } = useApi('/api/settings')
+  const { settings, reloadWorkspace } = useWorkspace()
+  const { data, loading, error } = settings
   const intelligence = useApi('/api/marketing-intelligence')
+  const members = useApi('/api/workspaces/members')
   const [name, setName] = useState('')
   const [workspace, setWorkspace] = useState('')
   const [savingAccount, setSavingAccount] = useState(false)
@@ -34,6 +43,12 @@ export default function Settings() {
   const [showPlanTiers, setShowPlanTiers] = useState(false)
   const [planNotice, setPlanNotice] = useState('')
   const [planBusy, setPlanBusy] = useState('')
+  const [memberEmail, setMemberEmail] = useState('')
+  const [memberRole, setMemberRole] = useState('member')
+  const [memberBusy, setMemberBusy] = useState(false)
+  const [memberRowBusy, setMemberRowBusy] = useState(null)
+  const [memberNotice, setMemberNotice] = useState('')
+  const [memberError, setMemberError] = useState('')
 
   useEffect(() => {
     if (data) { setName(data.user?.name || ''); setWorkspace(data.organization?.name || '') }
@@ -43,7 +58,7 @@ export default function Settings() {
     event.preventDefault(); setSavingAccount(true); setProblem(''); setAccountNotice('')
     try {
       await apiRequest('/api/settings', { method: 'PATCH', body: { name: name.trim() } })
-      await reload()
+      await reloadWorkspace()
       setAccountNotice('Account profile saved.')
     } catch (e) { setProblem(e.message) }
     finally { setSavingAccount(false) }
@@ -53,7 +68,7 @@ export default function Settings() {
     event.preventDefault(); setSavingWorkspace(true); setProblem(''); setWorkspaceNotice('')
     try {
       await apiRequest('/api/settings', { method: 'PATCH', body: { organization_name: workspace.trim() } })
-      await reload()
+      await reloadWorkspace()
       setWorkspaceNotice('Workspace name updated.')
     } catch (e) { setProblem(e.message) }
     finally { setSavingWorkspace(false) }
@@ -70,10 +85,47 @@ export default function Settings() {
     setPlanBusy(tierId); setProblem(''); setPlanNotice('')
     try {
       const result = await apiRequest('/api/settings/plan', { method: 'PATCH', body: { plan: tierId } })
-      await reload()
+      await reloadWorkspace()
       setPlanNotice(`Workspace plan updated to ${capitalizeWord(result.plan)}.`)
     } catch (e) { setProblem(e.message) }
     finally { setPlanBusy('') }
+  }
+
+  async function addMember(event) {
+    event.preventDefault()
+    setMemberBusy(true); setMemberError(''); setMemberNotice('')
+    try {
+      const added = await apiRequest('/api/workspaces/members', {
+        body: { email: memberEmail.trim(), role: memberRole },
+      })
+      setMemberEmail('')
+      await members.reload()
+      setMemberNotice(`Added ${added.name} (${capitalizeWord(added.role)}).`)
+    } catch (e) { setMemberError(e.message) }
+    finally { setMemberBusy(false) }
+  }
+
+  async function updateMemberRole(userId, role) {
+    setMemberRowBusy(userId); setMemberError(''); setMemberNotice('')
+    try {
+      const updated = await apiRequest(`/api/workspaces/members/${userId}`, {
+        method: 'PATCH',
+        body: { role },
+      })
+      await members.reload()
+      setMemberNotice(`Updated ${updated.name} to ${capitalizeWord(updated.role)}.`)
+    } catch (e) { setMemberError(e.message) }
+    finally { setMemberRowBusy(null) }
+  }
+
+  async function removeMember(member) {
+    setMemberRowBusy(member.user_id); setMemberError(''); setMemberNotice('')
+    try {
+      await apiRequest(`/api/workspaces/members/${member.user_id}`, { method: 'DELETE' })
+      await members.reload()
+      setMemberNotice(`Removed ${member.name} from workspace.`)
+    } catch (e) { setMemberError(e.message) }
+    finally { setMemberRowBusy(null) }
   }
 
   const isOwner = data?.role === 'owner'
@@ -115,7 +167,7 @@ export default function Settings() {
             <p>Your role is <strong>{capitalizeWord(data.role, 'Member')}</strong></p>
           </div>
         </div>
-        <Field id="settings-workspace" label="Workspace name" value={workspace} onChange={event => setWorkspace(event.target.value)} required minLength={2} disabled={!isOwner} hint={isOwner ? 'Visible to all members in this workspace.' : 'Only the workspace owner can rename the workspace.'} />
+        <Field id="settings-workspace" label="Workspace name" autoComplete="organization" value={workspace} onChange={event => setWorkspace(event.target.value)} required minLength={2} disabled={!isOwner} hint={isOwner ? 'Visible to all members in this workspace.' : 'Only the workspace owner can rename the workspace.'} />
         {workspaceNotice && <span className="saved"><Check size={16} /> {workspaceNotice}</span>}
         {isOwner && <div className="form-actions"><SubmitButton loading={savingWorkspace}><Save size={15} /> Save workspace</SubmitButton></div>}
       </form>
@@ -197,6 +249,88 @@ export default function Settings() {
           </div>
         )}
         {planNotice && <p className="success-banner" style={{ width: '100%', margin: '10px 0 0' }} role="status">{planNotice}</p>}
+      </article>
+
+      <article className="panel settings-card settings-members" id="members">
+        <div className="settings-card-heading">
+          <span className="feature-icon"><Users size={20} /></span>
+          <div>
+            <h2>Workspace members</h2>
+            <p>Add existing MarkIQ accounts by email and manage workspace roles.</p>
+          </div>
+        </div>
+
+        {isOwner && (
+          <form className="member-add-form" onSubmit={addMember}>
+            <Field
+              id="member-email"
+              label="Account email"
+              type="email"
+              autoComplete="email"
+              placeholder="teammate@company.com"
+              value={memberEmail}
+              onChange={e => { setMemberEmail(e.target.value); setMemberError('') }}
+              required
+            />
+            <div className="field">
+              <label className="field-label" htmlFor="member-role">Role</label>
+              <CustomSelect
+                id="member-role"
+                ariaLabel="New member role"
+                value={memberRole}
+                onChange={setMemberRole}
+                options={MEMBER_ROLES}
+              />
+            </div>
+            <SubmitButton loading={memberBusy}><UserPlus size={15} /> Add member</SubmitButton>
+          </form>
+        )}
+
+        {(memberError || members.error) && <p className="banner" role="alert">{memberError || members.error}</p>}
+        {memberNotice && <p className="success-banner" role="status">{memberNotice}</p>}
+
+        {members.loading && !members.data && <p className="field-hint">Loading members…</p>}
+        {members.data && (
+          <div className="member-list">
+            {members.data.map(member => {
+              const isOwnerRow = member.role === 'owner'
+              const busy = memberRowBusy === member.user_id
+              return (
+                <div key={member.user_id} className="member-row">
+                  <div className="member-info">
+                    <strong>{member.name}</strong>
+                    <small>{member.email}</small>
+                  </div>
+                  <div className="member-actions">
+                    {isOwner && !isOwnerRow ? (
+                      <>
+                        <CustomSelect
+                          id={`member-role-${member.user_id}`}
+                          ariaLabel={`Role for ${member.name}`}
+                          value={member.role}
+                          disabled={busy}
+                          onChange={role => updateMemberRole(member.user_id, role)}
+                          options={MEMBER_ROLES}
+                        />
+                        <button
+                          type="button"
+                          className="ghost-dark member-remove"
+                          disabled={busy}
+                          aria-label={`Remove ${member.name}`}
+                          onClick={() => removeMember(member)}
+                        >
+                          <Trash2 size={14} /> Remove
+                        </button>
+                      </>
+                    ) : (
+                      <span className={`badge ${isOwnerRow ? 'completed' : ''}`}>{capitalizeWord(member.role)}</span>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </article>
     </div>}
   </>

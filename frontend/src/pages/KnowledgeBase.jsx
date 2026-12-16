@@ -121,8 +121,8 @@ export function BrandGuidelinesPanel() {
         <div className="field">
           <label className="field-label" htmlFor="brand-bgc">Poster background color</label>
           <div className="field-box color-field-box">
-            <input type="color" className="color-swatch-input" aria-label="Pick poster background color" value={previewBg} onChange={setField('background_color')} />
-            <input id="brand-bgc" type="text" maxLength={7} value={brand.background_color} onChange={setField('background_color')} placeholder="#111315" />
+            <input id="brand-bgc-picker" name="background_color_picker" type="color" className="color-swatch-input" aria-label="Pick poster background color" value={previewBg} onChange={setField('background_color')} />
+            <input id="brand-bgc" name="background_color" type="text" maxLength={7} value={brand.background_color} onChange={setField('background_color')} placeholder="#111315" />
           </div>
           <span className="field-hint">Hex color (#RRGGBB)</span>
         </div>
@@ -130,8 +130,8 @@ export function BrandGuidelinesPanel() {
         <div className="field">
           <label className="field-label" htmlFor="brand-acc">Poster accent color</label>
           <div className="field-box color-field-box">
-            <input type="color" className="color-swatch-input" aria-label="Pick poster accent color" value={previewAccent} onChange={setField('accent_color')} />
-            <input id="brand-acc" type="text" maxLength={7} value={brand.accent_color} onChange={setField('accent_color')} placeholder="#FF7548" />
+            <input id="brand-acc-picker" name="accent_color_picker" type="color" className="color-swatch-input" aria-label="Pick poster accent color" value={previewAccent} onChange={setField('accent_color')} />
+            <input id="brand-acc" name="accent_color" type="text" maxLength={7} value={brand.accent_color} onChange={setField('accent_color')} placeholder="#FF7548" />
           </div>
           <span className="field-hint">Hex color (#RRGGBB)</span>
         </div>
@@ -284,7 +284,7 @@ export function KnowledgeAssetsPanel() {
           <div className="supported-formats">TXT <span /> MD <span /> CSV <span /> JSON <span /> PDF <span /> DOCX</div>
           <label className={`primary-button file-action ${busy ? 'disabled' : ''}`} style={{ marginTop: 18, width: 'fit-content' }}>
             <UploadCloud size={16} /> Add document
-            <input type="file" accept=".txt,.md,.csv,.json,.pdf,.docx" onChange={upload} disabled={busy} />
+            <input id="knowledge-file-upload" name="knowledge_file" type="file" accept=".txt,.md,.csv,.json,.pdf,.docx" onChange={upload} disabled={busy} />
           </label>
         </article>
 
@@ -388,11 +388,11 @@ export function WorkspaceAssetsPanel() {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <label className={`ghost-dark file-action ${busy ? 'disabled' : ''}`} style={{ width: 'fit-content', cursor: 'pointer' }}>
             <UploadCloud size={15} /> Upload logo
-            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => upload(event, 'logo')} disabled={busy} />
+            <input id="workspace-logo-upload" name="workspace_logo" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => upload(event, 'logo')} disabled={busy} />
           </label>
           <label className={`ghost-dark file-action ${busy ? 'disabled' : ''}`} style={{ width: 'fit-content', cursor: 'pointer' }}>
             <UploadCloud size={15} /> Upload media
-            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => upload(event, 'media')} disabled={busy} />
+            <input id="workspace-media-upload" name="workspace_media" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => upload(event, 'media')} disabled={busy} />
           </label>
         </div>
         <p className="field-hint" style={{ marginTop: 10 }}>JPG, PNG, or WEBP. The most recently uploaded logo is placed on new campaign posters.</p>

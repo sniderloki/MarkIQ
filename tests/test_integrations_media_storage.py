@@ -36,7 +36,7 @@ from database.models import (
 
 ALL_CHANNELS = [
     ("instagram", "Instagram"), ("facebook", "Facebook"), ("linkedin", "LinkedIn"),
-    ("youtube", "YouTube"), ("x", "X"), ("tiktok", "TikTok"),
+    ("youtube", "YouTube"), ("x", "X"),
 ]
 
 
@@ -373,7 +373,7 @@ class TestProvidersAndMetricSync(ApiTestCase):
             res = self.client.get("/api/integrations/providers", headers=headers)
         self.assertEqual(res.status_code, 200, res.text)
         providers = {p["platform"]: p for p in res.json()}
-        self.assertTrue({"youtube", "instagram", "facebook", "linkedin", "x", "tiktok"} <= set(providers))
+        self.assertTrue({"youtube", "instagram", "facebook", "linkedin", "x"} <= set(providers))
         self.assertTrue(providers["youtube"]["supports_publish"])
         self.assertFalse(providers["instagram"]["supports_publish"])
         self.assertFalse(providers["instagram"]["configured"])

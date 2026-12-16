@@ -34,3 +34,4 @@
 ## Phase 4: Verification & Generative UI Deliverable
 - [x] Run `npm run build` in `frontend/` and verify zero errors (`vite build` succeeded in 5.15s).
 - [x] Build standalone interactive Generative UI HTML artifact (`markiq_audit_explorer.html`).
+- [x] Run live Chrome e2e smoke test, lift shared `WorkspaceContext`, add inline workspace creation + `Settings` member management UI, and resolve React Router v7 + form `id`/`name` console warnings.
